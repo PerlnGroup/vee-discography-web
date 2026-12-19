@@ -845,7 +845,7 @@ window.addEventListener('load', () => {
         S.token = null;
         showLogin();
       })
-      .getSession(S.token);
+      .checkSession(S.token);
   } else {
     showLogin();
   }
@@ -989,6 +989,9 @@ function loadDashboard() {
 
 function renderDashboard(s) {
   renderCarousel(s.carouselRecords || []);
+  // ถ้า backend ยังเป็นเวอร์ชันเก่า (ไม่มี field หมวด) ให้เตือนใน console
+  if (s.totalThai === undefined) console.warn('⚠️ Backend ยังไม่ส่ง totalThai — ลอง Deploy GAS เป็น New version');
+  const noCat = s.totalNoCategory || 0;
   const pl = s.profitLoss >= 0;
   document.getElementById('stat-cards').innerHTML = `
     <div class="stat-card"><div class="stat-value">${fmt(s.totalRecords)}</div><div class="stat-label">แผ่นทั้งหมด</div><div class="stat-icon">💿</div></div>
@@ -996,6 +999,7 @@ function renderDashboard(s) {
     <div class="stat-card blue"><div class="stat-value">${fmt(s.totalCD)}</div><div class="stat-label">CD</div><div class="stat-icon">📀</div></div>
     <div class="stat-card"><div class="stat-value">${fmt(s.totalThai)}</div><div class="stat-label">เพลงไทย</div><div class="stat-icon">🇹🇭</div></div>
     <div class="stat-card"><div class="stat-value">${fmt(s.totalInter)}</div><div class="stat-label">เพลงสากล</div><div class="stat-icon">🌍</div></div>
+    ${noCat ? `<div class="stat-card"><div class="stat-value" style="color:var(--subtext)">${fmt(noCat)}</div><div class="stat-label">ยังไม่ระบุหมวด</div><div class="stat-icon">❔</div></div>` : ''}
     <div class="stat-card yellow"><div class="stat-value">฿${fmtM(s.totalPrice)}</div><div class="stat-label">ราคาซื้อรวม</div><div class="stat-icon">💰</div></div>
     <div class="stat-card"><div class="stat-value">฿${fmtM(s.totalResale)}</div><div class="stat-label">ราคารีเซลรวม</div><div class="stat-icon">📈</div></div>
     <div class="stat-card ${pl?'green':''}"><div class="stat-value" style="color:var(--${pl?'green':'accent'})">${pl?'+':''}฿${fmtM(s.profitLoss)}</div><div class="stat-label">กำไร/ขาดทุน</div><div class="stat-icon">${pl?'📈':'📉'}</div></div>
