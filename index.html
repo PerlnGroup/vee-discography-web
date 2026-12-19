@@ -151,6 +151,8 @@ select option { background: var(--surface); }
 .ql-links { display: flex; justify-content: space-between; margin-top: 20px; font-size: 12px; }
 .ql-links a { color: var(--subtext); }
 .ql-links a:hover { color: var(--accent); }
+/* ซ่อนปุ่ม ☰ ตอนยังไม่ได้เข้าแอป (หน้า login / ปลดล็อก) */
+body:has(#app[style*="display: none"]) .menu-toggle { display: none; }
 
 /* ══════════════════════════════════════════════
    LOADING
