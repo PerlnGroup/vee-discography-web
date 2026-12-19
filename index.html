@@ -125,6 +125,33 @@ select option { background: var(--surface); }
   text-align: center; font-size: 12px; color: var(--subtext); margin-top: 8px;
 }
 
+/* ── เข้าสู่ระบบด่วน (สแกนนิ้ว / PIN) ── */
+#unlock-page {
+  min-height: 100vh; display: none; align-items: center; justify-content: center; padding: 20px;
+  background: radial-gradient(ellipse at 20% 50%, rgba(233,69,96,.08) 0%, transparent 60%),
+              radial-gradient(ellipse at 80% 20%, rgba(52,152,219,.06) 0%, transparent 50%), var(--bg);
+}
+.ql-card { text-align: center; max-width: 360px; padding: 32px 28px; }
+.ql-avatar { width: 64px; height: 64px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 26px; font-weight: 800;
+  display: flex; align-items: center; justify-content: center; margin: 0 auto 12px; }
+.ql-hello { font-size: 18px; font-weight: 800; }
+.ql-sub { font-size: 12px; color: var(--subtext); margin: 4px 0 16px; }
+.ql-bio-btn { width: 100%; margin-bottom: 18px; }
+.ql-dots { display: flex; gap: 14px; justify-content: center; margin: 6px 0 8px; }
+.ql-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--subtext); transition: all .15s; }
+.ql-dot.on { background: var(--text); border-color: var(--text); }
+.ql-dot.bad { border-color: var(--accent); background: var(--accent); animation: qlShake .4s; }
+@keyframes qlShake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+.ql-err { min-height: 18px; font-size: 12px; color: #ff8a9a; margin-bottom: 8px; }
+.ql-pad { display: grid; grid-template-columns: repeat(3, 72px); gap: 12px; justify-content: center; }
+.ql-key { width: 72px; height: 72px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface2);
+  color: var(--text); font-size: 24px; font-weight: 600; transition: background .1s, transform .1s; }
+.ql-key:active { background: var(--border); transform: scale(.94); }
+.ql-key-fn, .ql-key-bio { background: transparent; border-color: transparent; font-size: 22px; }
+.ql-links { display: flex; justify-content: space-between; margin-top: 20px; font-size: 12px; }
+.ql-links a { color: var(--subtext); }
+.ql-links a:hover { color: var(--accent); }
+
 /* ══════════════════════════════════════════════
    LOADING
 ══════════════════════════════════════════════ */
@@ -414,6 +441,7 @@ tr:hover td { background: rgba(255,255,255,.02); }
 </style>
 <link rel="stylesheet" href="crate.css?v=1">
 <script src="crate.js?v=1"></script>
+<script src="quick-login.js?v=1"></script>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 </head>
@@ -455,6 +483,7 @@ tr:hover td { background: rgba(255,255,255,.02); }
       </button>
 
       <p class="login-hint">ลืม Password? กรุณาติดต่อ Admin</p>
+      <p class="login-hint" id="login-quick-link" style="display:none"><a href="#" onclick="event.preventDefault();QuickLogin.showUnlock()">🔓 ใช้สแกนนิ้ว / PIN แทน</a></p>
     </div>
   </div>
 </div>
@@ -485,6 +514,7 @@ tr:hover td { background: rgba(255,255,255,.02); }
       <button class="nav-item"        onclick="S.catPage=1;navigate('catalog')"  ><span class="icon">📀</span> Catalog</button>
       <button class="nav-item"        onclick="navigate('crate')"    ><span class="icon">🗃️</span> Crate Digging</button>
       <button class="nav-item"        onclick="navigate('add')"      ><span class="icon">➕</span> เพิ่มแผ่น</button>
+      <button class="nav-item"        onclick="navigate('security')" ><span class="icon">🔐</span> เข้าสู่ระบบด่วน</button>
       <div class="nav-label" style="margin-top:8px">Admin</div>
       <button class="nav-item" id="nav-users" onclick="navigate('users')" style="display:none"><span class="icon">👤</span> จัดการ Users</button>
       <button class="nav-item" id="nav-settings" onclick="navigate('settings')" style="display:none"><span class="icon">⚙️</span> ตั้งค่าระบบ</button>
@@ -653,6 +683,14 @@ tr:hover td { background: rgba(255,255,255,.02); }
       </div></div>
     </div>
 
+    <!-- ══════ SECURITY (เข้าสู่ระบบด่วน) ══════ -->
+    <div id="page-security" class="page" style="display:none">
+      <div class="top-bar">
+        <div><div class="page-title">เข้าสู่ระบบด่วน</div><div class="page-subtitle">สแกนนิ้ว / Face ID หรือ PIN แทนการพิมพ์อีเมลและรหัสผ่าน</div></div>
+      </div>
+      <div id="security-root"></div>
+    </div>
+
     <!-- ══════ USERS ══════ -->
     <div id="page-users" class="page" style="display:none">
       <div class="top-bar">
@@ -797,6 +835,9 @@ const google = {
   },
 };
 
+// action ที่ไม่ได้ส่ง session token มาเป็นพารามิเตอร์ตัวท้าย
+const NO_SESSION_TOKEN = ['login', 'deviceLogin', 'forgetThisDevice'];
+
 // ── สร้าง runner instance ใหม่ต่อการเรียก ──
 function _makeRunnerInstance() {
   const inst = { _onSuccess:null, _onFailure:null };
@@ -808,13 +849,14 @@ function _makeRunnerInstance() {
     'getDashboardStats','getUsers','addUser','updateUser','deleteUser','resetPassword',
     'uploadImageToDrive','searchDiscogs','getDiscogsRelease','searchCoverArt',
     'setDiscogsTokenFromWeb','hasDiscogsToken',
+    'registerDevice','deviceLogin','listDevices','revokeDevice','forgetThisDevice',
   ];
   actions.forEach(action => {
     inst[action] = function(...params) {
       const self = this;
       let token = null, callParams = params.slice();
       if (callParams.length && typeof callParams[callParams.length-1] === 'string'
-          && callParams[callParams.length-1].length >= 20 && action !== 'login') {
+          && callParams[callParams.length-1].length >= 20 && !NO_SESSION_TOKEN.includes(action)) {
         token = callParams.pop();
       }
       fetch(BACKEND_URL, {
@@ -834,9 +876,26 @@ function _makeRunnerInstance() {
   return inst;
 }
 
+// ── เก็บ session token ไว้ในเครื่อง (ปิดแอปแล้วเปิดใหม่ยังเข้าอยู่ จนกว่า session จะหมดอายุ) ──
+function readToken_() {
+  try { return localStorage.getItem('vee_token') || sessionStorage.getItem('vee_token') || null; } catch (e) { return null; }
+}
+function setToken(t) {
+  S.token = t || null;
+  try {
+    sessionStorage.removeItem('vee_token');
+    if (t) localStorage.setItem('vee_token', t); else localStorage.removeItem('vee_token');
+  } catch (e) {}
+}
+// ไม่มี session → ถ้าเครื่องนี้เปิดเข้าสู่ระบบด่วนไว้ ให้ไปหน้าปลดล็อก ไม่งั้นหน้า login ปกติ
+function showStart() {
+  setToken(null);
+  if (window.QuickLogin && QuickLogin.hasDevice()) QuickLogin.showUnlock(); else showLogin();
+}
+
 const S = {
   user       : null,
-  token      : sessionStorage.getItem('vee_token') || null,
+  token      : readToken_(),
   curPage    : 'dashboard',
   catPage    : 1,
   catView    : 'grid',
@@ -853,26 +912,22 @@ window.addEventListener('load', () => {
         if (u) {
           onLoggedIn(u);
         } else {
-          // token ไม่ valid แล้ว ล้างออกและแสดง login
-          sessionStorage.removeItem('vee_token');
-          S.token = null;
-          showLogin();
+          // token ไม่ valid แล้ว
+          showStart();
         }
       })
-      .withFailureHandler(err => {
-        sessionStorage.removeItem('vee_token');
-        S.token = null;
-        showLogin();
-      })
+      .withFailureHandler(err => showStart())
       .checkSession(S.token);
   } else {
-    showLogin();
+    showStart();
   }
 });
 
 function showLogin() {
-  S.token = null;
-  sessionStorage.removeItem('vee_token');
+  setToken(null);
+  if (window.QuickLogin) QuickLogin.hideUnlock();
+  const ql = document.getElementById('login-quick-link');
+  if (ql) ql.style.display = (window.QuickLogin && QuickLogin.hasDevice()) ? '' : 'none';
   document.getElementById('login-page').style.display = 'flex';
   document.getElementById('app').style.display = 'none';
   document.getElementById('login-email').focus();
@@ -921,9 +976,10 @@ function doLogin() {
       btn.disabled = false;
       btn.innerHTML = 'เข้าสู่ระบบ';
       if (result && result.token) {
-        S.token = result.token;
-        sessionStorage.setItem('vee_token', result.token);
+        setToken(result.token);
+        document.getElementById('login-pin').value = '';
         onLoggedIn(result.user);
+        if (window.QuickLogin) QuickLogin.offerAfterLogin();
       } else {
         showLoginError('เกิดข้อผิดพลาด กรุณาลองใหม่');
       }
@@ -951,7 +1007,7 @@ function togglePin() {
 function doLogout() {
   if (!confirm('ออกจากระบบ?')) return;
   google.script.run.logout(S.token);
-  showLogin();
+  showStart();
 }
 
 // ── Navigation ─────────────────────────────────────────────────────────────
@@ -962,14 +1018,14 @@ function navigate(page) {
   document.querySelectorAll('.page').forEach(el => el.style.display = 'none');
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
   show('page-' + page);
-  const navItems = document.querySelectorAll('.nav-item');
-  const navMap = {dashboard:0, catalog:1, crate:2, add:3, users:4, settings:5};
+  document.querySelectorAll('.nav-item').forEach(el =>
+    el.classList.toggle('active', (el.getAttribute('onclick') || '').includes("navigate('" + page + "')")));
   if (page !== 'crate' && window.Crate) Crate.close();
-  if (navItems[navMap[page]]) navItems[navMap[page]].classList.add('active');
   document.getElementById('sidebar').classList.remove('open');
   if (page === 'dashboard') loadDashboard();
   if (page === 'catalog')   loadCatalog(S.catPage || 1);
   if (page === 'crate')     loadCrate();
+  if (page === 'security' && window.QuickLogin) QuickLogin.renderSecurityPage();
   if (page === 'users')     loadUsers();
   if (page === 'settings')  loadSettings();
   if (page === 'add') {
@@ -1425,7 +1481,7 @@ function handleErr(err) {
   // Session หมดอายุ → กลับไปหน้า login ทันที
   if (msg === 'SESSION_EXPIRED' || msg.includes('Session หมดอายุ') || msg.includes('SESSION_EXPIRED')) {
     toast('Session หมดอายุ กรุณาเข้าสู่ระบบใหม่', 'error');
-    setTimeout(showLogin, 1200);
+    setTimeout(showStart, 1200);
     return;
   }
   toast(msg, 'error');
