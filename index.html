@@ -412,6 +412,8 @@ tr:hover td { background: rgba(255,255,255,.02); }
   .stat-grid { grid-template-columns: 1fr 1fr; }
 }
 </style>
+<link rel="stylesheet" href="crate.css?v=1">
+<script src="crate.js?v=1"></script>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 </head>
@@ -481,6 +483,7 @@ tr:hover td { background: rgba(255,255,255,.02); }
       <div class="nav-label">เมนูหลัก</div>
       <button class="nav-item active" onclick="navigate('dashboard')"><span class="icon">🏠</span> Dashboard</button>
       <button class="nav-item"        onclick="S.catPage=1;navigate('catalog')"  ><span class="icon">📀</span> Catalog</button>
+      <button class="nav-item"        onclick="navigate('crate')"    ><span class="icon">🗃️</span> Crate Digging</button>
       <button class="nav-item"        onclick="navigate('add')"      ><span class="icon">➕</span> เพิ่มแผ่น</button>
       <div class="nav-label" style="margin-top:8px">Admin</div>
       <button class="nav-item" id="nav-users" onclick="navigate('users')" style="display:none"><span class="icon">👤</span> จัดการ Users</button>
@@ -571,6 +574,15 @@ tr:hover td { background: rgba(255,255,255,.02); }
         <div class="record-grid" id="catalog-grid"></div>
         <div class="pagination" id="pagination-grid"></div>
       </div>
+    </div>
+
+    <!-- ══════ CRATE DIGGING ══════ -->
+    <div id="page-crate" class="page" style="display:none">
+      <div class="top-bar">
+        <div><div class="page-title">Crate Digging</div><div class="page-subtitle">คุ้ยลังแผ่นเสียงของคุณ — ปัดขึ้น/ลงเพื่อไล่ดู แตะแผ่นหน้าสุดเพื่อดึงออกมา</div></div>
+        <button class="btn btn-ghost btn-sm" onclick="loadCrate(true)">🔄 รีเฟรช</button>
+      </div>
+      <div id="crate-root"><div style="padding:40px;text-align:center"><div class="spinner spinner-dark"></div></div></div>
     </div>
 
     <!-- ══════ ADD / EDIT ══════ -->
@@ -951,11 +963,13 @@ function navigate(page) {
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
   show('page-' + page);
   const navItems = document.querySelectorAll('.nav-item');
-  const navMap = {dashboard:0, catalog:1, add:2, users:3};
+  const navMap = {dashboard:0, catalog:1, crate:2, add:3, users:4, settings:5};
+  if (page !== 'crate' && window.Crate) Crate.close();
   if (navItems[navMap[page]]) navItems[navMap[page]].classList.add('active');
   document.getElementById('sidebar').classList.remove('open');
   if (page === 'dashboard') loadDashboard();
   if (page === 'catalog')   loadCatalog(S.catPage || 1);
+  if (page === 'crate')     loadCrate();
   if (page === 'users')     loadUsers();
   if (page === 'settings')  loadSettings();
   if (page === 'add') {
@@ -1060,6 +1074,27 @@ function renderCarousel(records) {
   // ปรับความเร็วตามจำนวนรูป (รูปเยอะ = ช้าลงให้ดูทัน)
   track.style.animationDuration = Math.max(20, records.length * 4) + 's';
   wrap.style.display = 'block';
+}
+
+// ── Crate Digging ──────────────────────────────────────────────────────────
+// โหลดทุกแผ่นครั้งเดียว (เรียงตามศิลปินจาก backend) แล้วเก็บไว้ จนกว่าจะมีการเพิ่ม/แก้/ลบ
+function loadCrate(force) {
+  const root = document.getElementById('crate-root');
+  if (!window.Crate) { root.innerHTML = '<div style="padding:30px;color:var(--accent)">❌ โหลดส่วน Crate ไม่สำเร็จ ลองรีเฟรชหน้า</div>'; return; }
+  if (S.crateMounted && !force && !S.crateStale) return;
+  if (!S.crateMounted) root.innerHTML = '<div style="padding:40px;text-align:center"><div class="spinner spinner-dark"></div><div style="margin-top:10px;font-size:12px;color:var(--subtext)">กำลังขนแผ่นลงลัง…</div></div>';
+  google.script.run
+    .withSuccessHandler(data => {
+      const recs = (data && data.records) || [];
+      if (!S.crateMounted) { Crate.mount(root, recs, { onDetails: id => viewRecord(id) }); S.crateMounted = true; }
+      else Crate.setRecords(recs);
+      S.crateStale = false;
+    })
+    .withFailureHandler(err => {
+      if (!S.crateMounted) root.innerHTML = `<div style="padding:30px;color:var(--accent)">❌ ${esc((err && err.message) || 'โหลดไม่ได้')}</div>`;
+      handleErr(err);
+    })
+    .getRecords({ page: 1, limit: 5000 }, S.token);
 }
 
 // ── Catalog ────────────────────────────────────────────────────────────────
@@ -1250,7 +1285,7 @@ function confirmDelete(id, label) {
   if (!confirm(`ลบ "${label}" ?\n\nไม่สามารถยกเลิกได้`)) return;
   closeModal('view-modal');
   google.script.run
-    .withSuccessHandler(() => { toast('ลบแล้ว','success'); loadCatalog(S.catPage); navigate('catalog'); })
+    .withSuccessHandler(() => { toast('ลบแล้ว','success'); S.crateStale = true; loadCatalog(S.catPage); navigate('catalog'); })
     .withFailureHandler(handleErr)
     .deleteRecord(id, S.token);
 }
@@ -1273,6 +1308,7 @@ function submitRecord(e) {
       if (r.moved) toast(`ย้ายไปชีต ${getVal('f-type')} แล้ว — รหัสใหม่ ${r.id}`, 'success');
       else toast((S.editId ? 'อัพเดตแล้ว' : 'เพิ่มแผ่นแล้ว') + (r.id ? ' — ' + r.id : ''), 'success');
       S.editId = null;
+      S.crateStale = true;
       navigate('catalog');
     }
   };
