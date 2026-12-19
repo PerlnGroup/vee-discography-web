@@ -151,6 +151,21 @@ select option { background: var(--surface); }
 .ql-links { display: flex; justify-content: space-between; margin-top: 20px; font-size: 12px; }
 .ql-links a { color: var(--subtext); }
 .ql-links a:hover { color: var(--accent); }
+/* ── จัดลำดับอัลบั้ม ── */
+.ord-list { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.ord-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--surface2);
+  border: 1px solid var(--border); border-radius: 8px; transition: transform .12s, border-color .12s, box-shadow .12s; }
+.ord-item.dragging { border-color: var(--accent); box-shadow: 0 8px 24px rgba(0,0,0,.45); transform: scale(1.02); position: relative; z-index: 2; }
+.ord-handle { cursor: grab; touch-action: none; font-size: 18px; color: var(--subtext); padding: 6px 4px; user-select: none; }
+.ord-num { width: 22px; text-align: center; font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; }
+.ord-img { width: 44px; height: 44px; border-radius: 4px; background: var(--surface) center/cover no-repeat; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center; font-size: 18px; }
+.ord-body { flex: 1; min-width: 0; }
+.ord-title { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ord-meta { font-size: 11px; color: var(--subtext); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 2px; }
+.ord-btns { display: flex; flex-direction: column; gap: 2px; }
+.ord-btns button { width: 30px; height: 22px; border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 4px; font-size: 10px; }
+.ord-btns button:disabled { opacity: .25; }
 /* ซ่อนปุ่ม ☰ ตอนยังไม่ได้เข้าแอป (หน้า login / ปลดล็อก) */
 body:has(#app[style*="display: none"]) .menu-toggle { display: none; }
 
@@ -744,6 +759,7 @@ tr:hover td { background: rgba(255,255,255,.02); }
     <div class="modal-body" id="view-modal-body"></div>
     <div class="modal-footer">
       <button class="btn btn-ghost"   onclick="closeModal('view-modal')">ปิด</button>
+      <button class="btn btn-secondary admin-only" id="view-order-btn" style="margin-right:auto">↕️ จัดลำดับอัลบั้ม</button>
       <button class="btn btn-primary" id="view-edit-btn">✏️ แก้ไข</button>
       <button class="btn btn-danger admin-only" id="view-delete-btn">🗑 ลบ</button>
     </div>
@@ -770,6 +786,24 @@ tr:hover td { background: rgba(255,255,255,.02); }
     <div class="modal-footer">
       <button class="btn btn-ghost" onclick="closeModal('user-modal')">ยกเลิก</button>
       <button class="btn btn-primary" onclick="saveUser()">💾 บันทึก</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════ MODAL: จัดลำดับอัลบั้ม ══════ -->
+<div class="modal-backdrop" id="order-modal">
+  <div class="modal" style="max-width:560px">
+    <div class="modal-header"><span id="order-modal-title">↕️ จัดลำดับอัลบั้ม</span><button class="modal-close" onclick="closeModal('order-modal')">✕</button></div>
+    <div class="modal-body">
+      <p style="font-size:12px;color:var(--subtext);margin-bottom:12px;line-height:1.6">
+        ลาก ⠿ หรือกด ▲▼ เพื่อเรียงตามลำดับที่อัลบั้มออกจริง — ใช้กับทั้ง Catalog และ Crate Digging
+      </p>
+      <ul class="ord-list" id="order-list"></ul>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost btn-sm" onclick="resetAlbumOrder()" style="margin-right:auto">↺ ล้างลำดับ (เรียงตามปี)</button>
+      <button class="btn btn-ghost" onclick="closeModal('order-modal')">ยกเลิก</button>
+      <button class="btn btn-primary" id="order-save-btn" onclick="saveAlbumOrder()">💾 บันทึกลำดับ</button>
     </div>
   </div>
 </div>
@@ -852,6 +886,7 @@ function _makeRunnerInstance() {
     'uploadImageToDrive','searchDiscogs','getDiscogsRelease','searchCoverArt',
     'setDiscogsTokenFromWeb','hasDiscogsToken',
     'registerDevice','deviceLogin','listDevices','revokeDevice','forgetThisDevice',
+    'getArtistAlbums','setAlbumOrder',
   ];
   actions.forEach(action => {
     inst[action] = function(...params) {
@@ -1155,6 +1190,97 @@ function loadCrate(force) {
     .getRecords({ page: 1, limit: 5000 }, S.token);
 }
 
+// ── จัดลำดับอัลบั้มของศิลปิน (Admin) ──────────────────────────────────────
+let _ord = { artist: '', list: [] };
+
+function openAlbumOrder(artist) {
+  _ord = { artist, list: [] };
+  document.getElementById('order-modal-title').textContent = '↕️ ' + artist;
+  document.getElementById('order-list').innerHTML = '<li style="padding:24px;text-align:center"><div class="spinner spinner-dark"></div></li>';
+  openModal('order-modal');
+  google.script.run
+    .withSuccessHandler(list => { _ord.list = list || []; renderOrderList(); })
+    .withFailureHandler(err => { closeModal('order-modal'); handleErr(err); })
+    .getArtistAlbums(artist, S.token);
+}
+
+function renderOrderList() {
+  const ul = document.getElementById('order-list');
+  const n = _ord.list.length;
+  if (!n) { ul.innerHTML = '<li style="padding:20px;text-align:center;color:var(--subtext)">ไม่พบอัลบั้ม</li>'; return; }
+  ul.innerHTML = _ord.list.map((r, i) => `
+    <li class="ord-item" data-i="${i}">
+      <span class="ord-handle" title="ลากเพื่อย้าย">⠿</span>
+      <span class="ord-num">${i + 1}</span>
+      <div class="ord-img" ${r.image ? `style="background-image:url('${esc(r.image)}')"` : ''}>${r.image ? '' : '🎵'}</div>
+      <div class="ord-body">
+        <div class="ord-title">${esc(r.album || '—')}</div>
+        <div class="ord-meta">${typeBadge(r.type)}${r.year ? `<span>${esc(String(r.year))}</span>` : ''}<span>${esc(r.id)}</span>${r.albumOrder === '' ? '<span style="color:var(--yellow)">• ยังไม่จัด</span>' : ''}</div>
+      </div>
+      <div class="ord-btns">
+        <button onclick="moveOrder(${i},-1)" ${i === 0 ? 'disabled' : ''} aria-label="เลื่อนขึ้น">▲</button>
+        <button onclick="moveOrder(${i},1)" ${i === n - 1 ? 'disabled' : ''} aria-label="เลื่อนลง">▼</button>
+      </div>
+    </li>`).join('');
+  ul.querySelectorAll('.ord-handle').forEach(h => h.addEventListener('pointerdown', startOrderDrag));
+}
+
+function moveOrder(i, d) {
+  const j = i + d;
+  if (j < 0 || j >= _ord.list.length) return;
+  const [x] = _ord.list.splice(i, 1); _ord.list.splice(j, 0, x);
+  renderOrderList();
+}
+
+// ลากด้วยนิ้ว/เมาส์ (pointer events — ใช้ได้ทั้งมือถือและคอม)
+function startOrderDrag(e) {
+  e.preventDefault();
+  const ul = document.getElementById('order-list');
+  const li = e.target.closest('.ord-item');
+  let from = Number(li.dataset.i);
+  li.classList.add('dragging');
+  const move = ev => {
+    const over = document.elementFromPoint(ev.clientX, ev.clientY);
+    const tgt = over && over.closest && over.closest('.ord-item');
+    if (!tgt || tgt === li || !ul.contains(tgt)) return;
+    const to = Number(tgt.dataset.i);
+    const [x] = _ord.list.splice(from, 1); _ord.list.splice(to, 0, x);
+    if (to > from) tgt.after(li); else tgt.before(li);
+    [...ul.children].forEach((el, k) => { el.dataset.i = k; const num = el.querySelector('.ord-num'); if (num) num.textContent = k + 1; });
+    from = to;
+  };
+  const up = () => {
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', up);
+    document.removeEventListener('pointercancel', up);
+    renderOrderList();
+  };
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', up);
+  document.addEventListener('pointercancel', up);
+}
+
+function saveAlbumOrder() { submitAlbumOrder(_ord.list.map(r => r.id), 'บันทึกลำดับแล้ว'); }
+function resetAlbumOrder() {
+  if (!confirm(`ล้างลำดับของ "${_ord.artist}" แล้วกลับไปเรียงตามปีที่ออก?`)) return;
+  submitAlbumOrder([], 'ล้างลำดับแล้ว — เรียงตามปี');
+}
+function submitAlbumOrder(ids, msg) {
+  const btn = document.getElementById('order-save-btn');
+  btn.disabled = true;
+  google.script.run
+    .withSuccessHandler(() => {
+      btn.disabled = false;
+      closeModal('order-modal');
+      toast(msg, 'success');
+      S.crateStale = true;
+      if (S.curPage === 'catalog') loadCatalog(S.catPage);
+      if (S.curPage === 'crate') loadCrate(true);
+    })
+    .withFailureHandler(err => { btn.disabled = false; handleErr(err); })
+    .setAlbumOrder(_ord.artist, ids, S.token);
+}
+
 // ── Catalog ────────────────────────────────────────────────────────────────
 let searchTimer = null;
 function debouncedSearch() { clearTimeout(searchTimer); searchTimer = setTimeout(()=>loadCatalog(1), 400); }
@@ -1311,6 +1437,9 @@ function viewRecord(id) {
     document.getElementById('view-edit-btn').onclick = () => { closeModal('view-modal'); editRecord(r); };
     document.getElementById('view-delete-btn').onclick = () => confirmDelete(r.id, `${r.artist} — ${r.album}`);
     document.getElementById('view-delete-btn').style.display = S.user?.role==='Admin' ? '' : 'none';
+    const ordBtn = document.getElementById('view-order-btn');
+    ordBtn.style.display = S.user?.role==='Admin' && r.artist ? '' : 'none';
+    ordBtn.onclick = () => { closeModal('view-modal'); openAlbumOrder(r.artist); };
     openModal('view-modal');
   }).withFailureHandler(handleErr).getRecordById(id, S.token);
 }
