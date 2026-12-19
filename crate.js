@@ -122,7 +122,7 @@
       return `translate3d(0,${10 + k * 6}px,${90 + k * 22}px) rotateX(${-62 - k * 6}deg)`;
     }
     // ยังอยู่ในลัง (เอนไปด้านหลังเล็กน้อย)
-    return `translate3d(0,${-d * 7}px,${-d * 26}px) rotateX(${8 + Math.min(d, 6) * 1.2}deg)`;
+    return `translate3d(0,${-d * 10}px,${-d * 24}px) rotateX(${8 + Math.min(d, 6) * 1.2}deg)`;
   }
 
   function render() {
