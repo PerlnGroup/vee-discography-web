@@ -647,7 +647,9 @@ tr:hover td { background: rgba(255,255,255,.02); }
           <div class="art-letters" id="art-letters"></div>
           <button class="btn btn-ghost btn-sm" onclick="toggleAllArtists()" id="art-toggle-all">⊟ ย่อทั้งหมด</button>
         </div>
+        <div class="pagination" id="pagination-artist-top"></div>
         <div id="catalog-artists"></div>
+        <div class="pagination" id="pagination-artist"></div>
       </div>
       <div id="catalog-grid-view">
         <div class="pagination" id="pagination-grid-top"></div>
@@ -1352,8 +1354,8 @@ function loadCatalog(page) {
       condition: document.getElementById('filter-condition').value,
       genre: document.getElementById('filter-genre').value,
       category: document.getElementById('filter-category').value,
-      // มุมมองศิลปิน: โหลดทั้งหมดครั้งเดียว (ไม่แบ่งหน้า) เพื่อไม่ให้อัลบั้มของศิลปินคนเดียวถูกตัดข้ามหน้า
-      page: S.catView === 'artist' ? 1 : S.catPage, limit: S.catView === 'artist' ? 5000 : 50,
+      // มุมมองศิลปิน: backend แบ่งหน้าละ ~50 แผ่นโดยไม่ตัดศิลปินกลางหน้า
+      page: S.catPage, limit: 50, byArtist: S.catView === 'artist',
     }, S.token);
 }
 
@@ -1391,7 +1393,10 @@ function renderCatalogArtist(data) {
     if (g && g.key === k) g.items.push(r);
     else groups.push({ key: k, name: (r.artist || '').trim() || 'ไม่ระบุศิลปิน', items: [r] });
   });
-  document.getElementById('catalog-subtitle').textContent = `${fmt(groups.length)} ศิลปิน · ${fmt(recs.length)} แผ่น`;
+  document.getElementById('catalog-subtitle').textContent =
+    `${fmt(data.totalArtists || groups.length)} ศิลปิน · ${fmt(data.total || recs.length)} แผ่น` + (data.totalPages > 1 ? ` (หน้า ${data.page}/${data.totalPages})` : '');
+  renderPagination(data.page, data.totalPages, 'pagination-artist');
+  renderPagination(data.page, data.totalPages, 'pagination-artist-top');
   if (!groups.length) { box.innerHTML = '<div style="padding:40px;text-align:center;color:var(--subtext)">ไม่พบข้อมูล</div>'; document.getElementById('art-letters').innerHTML = ''; return; }
 
   const collapsed = S.artCollapsed || (S.artCollapsed = {});
@@ -1399,7 +1404,7 @@ function renderCatalogArtist(data) {
   let html = '', lastLetter = null; const letters = [];
   groups.forEach((g, gi) => {
     const L = firstLetter(g.name);
-    if (L !== lastLetter) { letters.push(L); html += `<div class="art-letter-head" id="art-L-${letters.length - 1}">${esc(L)}</div>`; lastLetter = L; }
+    if (L !== lastLetter) { letters.push(L); html += `<div class="art-letter-head" data-letter="${esc(L)}">${esc(L)}</div>`; lastLetter = L; }
     const nV = g.items.filter(r => r.type === 'Vinyl').length, nC = g.items.length - nV;
     const cover = (g.items.find(r => r.image) || {}).image;
     const parts = [nV ? `${nV} Vinyl` : '', nC ? `${nC} CD` : ''].filter(Boolean).join(' · ');
@@ -1418,9 +1423,23 @@ function renderCatalogArtist(data) {
       </section>`;
   });
   box.innerHTML = html;
-  document.getElementById('art-letters').innerHTML = letters.map((L, i) =>
-    `<button onclick="document.getElementById('art-L-${i}').scrollIntoView({behavior:'smooth'})">${esc(L)}</button>`).join('');
+  // แถบตัวอักษร: ใช้รายการจาก backend (ครอบคลุมทุกหน้า) ถ้าไม่มีใช้เฉพาะหน้านี้
+  const allLetters = data.letters && data.letters.length ? data.letters : letters.map(l => ({ l, page: data.page }));
+  document.getElementById('art-letters').innerHTML = allLetters.map(x =>
+    `<button onclick="goArtistLetter(${esc(JSON.stringify(x.l))}, ${Number(x.page) || 1})" ${x.page !== data.page ? 'style="opacity:.6"' : ''}>${esc(x.l)}</button>`).join('');
   updateToggleAllLabel();
+  if (S.pendingLetter) { const L = S.pendingLetter; S.pendingLetter = null; setTimeout(() => scrollToLetter(L), 50); }
+  else if (S._artPage && S._artPage !== data.page) document.getElementById('page-catalog').scrollIntoView();
+  S._artPage = data.page;
+}
+
+function goArtistLetter(L, page) {
+  if (page === S.catPage) scrollToLetter(L);
+  else { S.pendingLetter = L; loadCatalog(page); }
+}
+function scrollToLetter(L) {
+  const el = [...document.querySelectorAll('#catalog-artists .art-letter-head')].find(e => e.dataset.letter === L);
+  if (el) el.scrollIntoView({ behavior: 'smooth' });
 }
 
 function toggleArtist(sec) {
