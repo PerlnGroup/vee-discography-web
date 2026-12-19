@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="th"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Crate Digging — Demo</title>
+<style>
+/* ══════════════════════════════════════════════
+   RESET & VARIABLES
+══════════════════════════════════════════════ */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --bg:        #0f0f1a;
+  --surface:   #1a1a2e;
+  --surface2:  #16213e;
+  --border:    #2a2a4a;
+  --accent:    #e94560;
+  --accent2:   #c0392b;
+  --green:     #27ae60;
+  --yellow:    #f39c12;
+  --blue:      #3498db;
+  --text:      #eaeaea;
+  --subtext:   #888;
+  --radius:    10px;
+  --shadow:    0 4px 24px rgba(0,0,0,.5);
+  --sidebar-w: 220px;
+}
+body { font-family: 'Segoe UI', Arial, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; font-size: 14px; }
+/* รองรับ notch/รอยบากมือถือเมื่อเปิดเต็มจอ (standalone) */
+@supports (padding: env(safe-area-inset-top)) {
+  body {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+a { color: var(--accent); text-decoration: none; }
+button { cursor: pointer; font-family: inherit; }
+input, select, textarea {
+  font-family: inherit; background: var(--surface2); border: 1px solid var(--border);
+  color: var(--text); border-radius: 6px; padding: 8px 12px; font-size: 14px;
+  transition: border-color .2s; width: 100%;
+}
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+select option { background: var(--surface); }
+
+.btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; border-radius: 7px; font-size: 13px; font-weight: 600; border: none; transition: opacity .15s, transform .1s; }
+.btn:hover   { opacity: .88; }
+.btn:active  { transform: scale(.97); }
+.btn-primary { background: var(--accent); color: #fff; }
+.btn-secondary { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
+.btn-secondary:hover { border-color: var(--accent); color: var(--accent); }
+.btn-ghost   { background: transparent; border: 1px solid var(--border); color: var(--text); }
+.btn-danger  { background: var(--accent2); color: #fff; }
+.btn-success { background: var(--green); color: #fff; }
+.btn-sm      { padding: 5px 10px; font-size: 12px; }
+
+
+.demo { max-width: 900px; margin: 0 auto; padding: 20px; }
+.demo h1 { font-size: 20px; margin-bottom: 4px; } .demo p { color: var(--subtext); font-size: 12px; margin-bottom: 14px; }
+</style>
+<link rel="stylesheet" href="crate.css">
+</head><body>
+<div class="demo">
+  <h1>🗃️ Crate Digging — ตัวอย่าง</h1>
+  <p>ข้อมูลสมมติสำหรับทดลอง · ในแอปจริงจะใช้ปกและข้อมูลจากคอลเลกชัน</p>
+  <div id="crate"></div>
+</div>
+<script src="crate.js"></script>
+<script>
+const names = ['Atlas Bloom','Neon Harbor','Paper Kites Club','วงกระดาษสา','Moonlit Static','ฟ้าหลังฝน','Velvet Orbit','Quiet Engines','Saltwater Choir','ลมหนาว','Golden Hour Radio','Tape Deck Ghosts','Midnight Atlas','ดอกไม้ไฟ','Echo Valley','Rust & Honey'];
+const albums = ['Slow Light','Afterglow','Night Market','บ้านริมคลอง','Signals','Blue Season','Late Bloomer','Hollow Sun','ฤดูฝน','Northbound','Glasshouse','Static Dreams'];
+const recs = [];
+for (let i = 0; i < 90; i++) {
+  const type = i % 4 === 3 ? 'CD' : 'Vinyl';
+  recs.push({ id: (type === 'CD' ? 'CD' : 'VN') + String(i + 1).padStart(5, '0'), type,
+    artist: names[(i * 7) % names.length], album: albums[(i * 5) % albums.length] + (i > 40 ? ' ' + (i % 3 + 1) : ''),
+    year: 1970 + (i * 3) % 55, condition: ['NM','VG+','M','SS'][i % 4], price: 500 + (i * 137) % 2500,
+    category: i % 3 ? 'ไทย' : 'สากล', genre: ['Indie','Pop','Jazz','Rock'][i % 4],
+    image: i % 3 === 0 ? '' : 'https://picsum.photos/seed/vee' + i + '/400/400' });
+}
+recs.sort((a, b) => a.artist.localeCompare(b.artist));
+Crate.mount(document.getElementById('crate'), recs, { onDetails: id => alert('เปิดรายละเอียด ' + id) });
+</script>
+</body></html>
