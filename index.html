@@ -1338,6 +1338,7 @@ function loadCatalog(page) {
         const errGrid = `<div style="padding:40px;text-align:center;color:var(--accent);grid-column:1/-1">❌ แสดงผลไม่ได้: ${esc(e.message)}</div>`;
         document.getElementById('catalog-tbody').innerHTML = errRow;
         document.getElementById('catalog-grid').innerHTML  = errGrid;
+        document.getElementById('catalog-artists').innerHTML = errGrid;
       }
     })
     .withFailureHandler(err => {
@@ -1346,6 +1347,7 @@ function loadCatalog(page) {
       const errGrid = `<div style="padding:40px;text-align:center;color:var(--accent);grid-column:1/-1">❌ ${esc(msg)}</div>`;
       document.getElementById('catalog-tbody').innerHTML = errRow;
       document.getElementById('catalog-grid').innerHTML  = errGrid;
+      document.getElementById('catalog-artists').innerHTML = errGrid;
       handleErr(err);
     })
     .getRecords({
@@ -1391,7 +1393,7 @@ function renderCatalogArtist(data) {
     const k = artistKey(r.artist) || '—';
     const g = groups[groups.length - 1];
     if (g && g.key === k) g.items.push(r);
-    else groups.push({ key: k, name: (r.artist || '').trim() || 'ไม่ระบุศิลปิน', items: [r] });
+    else groups.push({ key: k, name: String(r.artist == null ? '' : r.artist).trim() || 'ไม่ระบุศิลปิน', items: [r] });
   });
   document.getElementById('catalog-subtitle').textContent =
     `${fmt(data.totalArtists || groups.length)} ศิลปิน · ${fmt(data.total || recs.length)} แผ่น` + (data.totalPages > 1 ? ` (หน้า ${data.page}/${data.totalPages})` : '');
