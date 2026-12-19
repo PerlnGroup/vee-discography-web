@@ -106,7 +106,7 @@
 .crate-pull.open { display: flex; animation: crateFade .25s ease; }
 @keyframes crateFade { from { opacity: 0; } }
 .pull-box { width: 100%; max-width: 640px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
-.pull-media { position: relative; width: min(78vw, 340px); height: min(78vw, 340px); margin-right: min(26vw, 120px); }
+.pull-media { position: relative; width: min(60vw, 340px); height: min(60vw, 340px); margin-right: min(23vw, 130px); flex-shrink: 0; }
 .pull-sleeve {
   position: absolute; inset: 0; z-index: 2; border-radius: 3px; overflow: hidden; background: #222;
   box-shadow: 0 24px 60px rgba(0,0,0,.7);
@@ -168,11 +168,10 @@
 }
 
 @media (max-width: 768px) {
-  .crate-stage { height: calc(100vh - 210px); min-height: 380px; --cw: min(64vw, 280px); }
+  .crate-stage { height: calc(100vh - 210px); min-height: 380px; --cw: min(58vw, 260px); }
   .crate-letter { font-size: 40px; }
   .crate-nav { right: 8px; }
   .crate-nav button { width: 36px; height: 36px; }
-  .pull-media { margin-right: 22vw; }
 }
 @media (prefers-reduced-motion: reduce) {
   .crate-card { transition: none; }
