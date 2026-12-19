@@ -507,6 +507,13 @@ tr:hover td { background: rgba(255,255,255,.02); }
         <div class="carousel-track" id="carousel-track"></div>
       </div>
       <div class="stat-grid" id="stat-cards"><div style="padding:16px;color:var(--subtext)"><div class="spinner spinner-dark"></div></div></div>
+      <div class="card" id="money-card" style="display:none">
+        <div class="card-header">💰 มูลค่าคอลเลกชัน</div>
+        <div class="table-wrap">
+          <table class="money-table"><thead><tr><th>ประเภท</th><th style="text-align:right">จำนวน</th><th style="text-align:right">ราคาซื้อรวม</th><th style="text-align:right">ราคารีเซลรวม</th><th style="text-align:right">กำไร/ขาดทุน</th></tr></thead>
+          <tbody id="money-tbody"></tbody></table>
+        </div>
+      </div>
       <div class="two-col">
         <div class="card"><div class="card-header">🎤 ศิลปินที่มีมากสุด</div><div class="card-body" id="top-artists-list">—</div></div>
         <div class="card"><div class="card-header">📊 สภาพแผ่น</div><div class="card-body" id="condition-list">—</div></div>
@@ -1000,10 +1007,8 @@ function renderDashboard(s) {
     <div class="stat-card"><div class="stat-value">${fmt(s.totalThai)}</div><div class="stat-label">เพลงไทย</div><div class="stat-icon">🇹🇭</div></div>
     <div class="stat-card"><div class="stat-value">${fmt(s.totalInter)}</div><div class="stat-label">เพลงสากล</div><div class="stat-icon">🌍</div></div>
     ${noCat ? `<div class="stat-card"><div class="stat-value" style="color:var(--subtext)">${fmt(noCat)}</div><div class="stat-label">ยังไม่ระบุหมวด</div><div class="stat-icon">❔</div></div>` : ''}
-    <div class="stat-card yellow"><div class="stat-value">฿${fmtM(s.totalPrice)}</div><div class="stat-label">ราคาซื้อรวม</div><div class="stat-icon">💰</div></div>
-    <div class="stat-card"><div class="stat-value">฿${fmtM(s.totalResale)}</div><div class="stat-label">ราคารีเซลรวม</div><div class="stat-icon">📈</div></div>
-    <div class="stat-card ${pl?'green':''}"><div class="stat-value" style="color:var(--${pl?'green':'accent'})">${pl?'+':''}฿${fmtM(s.profitLoss)}</div><div class="stat-label">กำไร/ขาดทุน</div><div class="stat-icon">${pl?'📈':'📉'}</div></div>
   `;
+  renderMoneyTable(s);
   const mx = s.topArtists[0]?.count || 1;
   document.getElementById('top-artists-list').innerHTML = s.topArtists.length
     ? s.topArtists.map(a=>`<div class="artist-row"><div style="flex:1;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.name)}</div><div class="artist-bar-wrap"><div class="artist-bar" style="width:${(a.count/mx*100).toFixed(0)}%"></div></div><div class="artist-count">${a.count}</div></div>`).join('')
@@ -1015,6 +1020,24 @@ function renderDashboard(s) {
   document.getElementById('recent-tbody').innerHTML = s.recentRecords.length
     ? s.recentRecords.map(r=>`<tr><td>${esc(r.artist)}</td><td>${esc(r.album)}</td><td>${typeBadge(r.type)}</td><td>${condBadge(r.condition)}</td><td>${r.price?'฿'+fmtM(r.price):'—'}</td></tr>`).join('')
     : '<tr><td colspan="5" style="text-align:center;color:var(--subtext)">ยังไม่มีข้อมูล</td></tr>';
+}
+
+// ตารางมูลค่า แยก Vinyl / CD + รวม
+function renderMoneyTable(s) {
+  const card = document.getElementById('money-card');
+  const rows = (s.moneyByType || []).slice();
+  if (!rows.length) { card.style.display = 'none'; return; }
+  rows.push({ type: 'รวม', count: s.totalRecords, price: s.totalPrice, resale: s.totalResale, profit: s.profitLoss, total: true });
+  const pl = v => `<span style="color:var(--${v >= 0 ? 'green' : 'accent'});font-weight:700">${v >= 0 ? '+' : '−'}฿${fmtM(Math.abs(v))}</span>`;
+  document.getElementById('money-tbody').innerHTML = rows.map(r => `
+    <tr${r.total ? ' style="background:var(--surface2);font-weight:700"' : ''}>
+      <td>${r.total ? 'รวมทั้งหมด' : typeBadge(r.type)}</td>
+      <td style="text-align:right">${fmt(r.count)}</td>
+      <td style="text-align:right;color:var(--yellow)">฿${fmtM(r.price)}</td>
+      <td style="text-align:right">฿${fmtM(r.resale)}</td>
+      <td style="text-align:right">${pl(r.profit)}</td>
+    </tr>`).join('');
+  card.style.display = '';
 }
 
 function renderCarousel(records) {
