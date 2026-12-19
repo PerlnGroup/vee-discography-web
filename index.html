@@ -151,6 +151,31 @@ select option { background: var(--surface); }
 .ql-links { display: flex; justify-content: space-between; margin-top: 20px; font-size: 12px; }
 .ql-links a { color: var(--subtext); }
 .ql-links a:hover { color: var(--accent); }
+/* ── Catalog: จัดกลุ่มตามศิลปิน ── */
+.art-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.art-letters { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; }
+.art-letters button { min-width: 28px; height: 28px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface2); color: var(--text); font-size: 12px; font-weight: 700; }
+.art-letters button:hover { border-color: var(--accent); color: var(--accent); }
+.art-sec { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 12px; overflow: hidden; scroll-margin-top: 12px; }
+.art-head { display: flex; align-items: center; gap: 12px; padding: 12px 14px; cursor: pointer; user-select: none; }
+.art-head:hover { background: rgba(255,255,255,.02); }
+.art-avatar { width: 46px; height: 46px; border-radius: 50%; flex-shrink: 0; background: var(--surface2) center/cover no-repeat;
+  display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 18px; color: var(--subtext);
+  box-shadow: 0 0 0 2px var(--border); }
+.art-info { flex: 1; min-width: 0; }
+.art-name { font-size: 16px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.art-count { font-size: 12px; color: var(--subtext); margin-top: 2px; }
+.art-chev { color: var(--subtext); font-size: 14px; transition: transform .2s; }
+.art-sec.collapsed .art-chev { transform: rotate(-90deg); }
+.art-sec.collapsed .art-body { display: none; }
+.art-body { border-top: 1px solid var(--border); }
+.art-body .record-grid { padding: 14px; }
+.art-letter-head { font: 800 22px/1 Georgia, serif; color: var(--subtext); margin: 18px 4px 8px; scroll-margin-top: 12px; }
+@media (max-width: 768px) {
+  .art-body .record-grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; padding: 10px; }
+}
+
 /* ── จัดลำดับอัลบั้ม ── */
 .ord-list { list-style: none; display: flex; flex-direction: column; gap: 6px; }
 .ord-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--surface2);
@@ -585,6 +610,7 @@ tr:hover td { background: rgba(255,255,255,.02); }
           <div class="view-toggle">
             <button class="view-btn"        id="btn-view-list" onclick="setView('list')" title="มุมมองลิสต์">☰</button>
             <button class="view-btn active" id="btn-view-grid" onclick="setView('grid')" title="มุมมองรูปภาพ">⊞</button>
+            <button class="view-btn"        id="btn-view-artist" onclick="setView('artist')" title="จัดกลุ่มตามศิลปิน">👤</button>
           </div>
           <button class="btn btn-primary btn-sm" onclick="navigate('add')">➕ เพิ่มแผ่น</button>
         </div>
@@ -615,6 +641,13 @@ tr:hover td { background: rgba(255,255,255,.02); }
           </table>
         </div>
         <div class="pagination" id="pagination"></div>
+      </div>
+      <div id="catalog-artist-view" style="display:none">
+        <div class="art-toolbar">
+          <div class="art-letters" id="art-letters"></div>
+          <button class="btn btn-ghost btn-sm" onclick="toggleAllArtists()" id="art-toggle-all">⊟ ย่อทั้งหมด</button>
+        </div>
+        <div id="catalog-artists"></div>
       </div>
       <div id="catalog-grid-view">
         <div class="pagination" id="pagination-grid-top"></div>
@@ -935,7 +968,7 @@ const S = {
   token      : readToken_(),
   curPage    : 'dashboard',
   catPage    : 1,
-  catView    : 'grid',
+  catView    : (function(){ try { return localStorage.getItem('vee_cat_view') || 'grid'; } catch(e) { return 'grid'; } })(),
   editId     : null,
   editUserId : null,
 };
@@ -992,6 +1025,7 @@ function onLoggedIn(user) {
   }
 
   loadGenreOptions();
+  setView(S.catView || 'grid', true);   // คืนค่ามุมมอง Catalog ที่เลือกไว้ล่าสุด
   navigate('dashboard');
 }
 
@@ -1291,6 +1325,7 @@ function loadCatalog(page) {
   const loadingGrid = '<div style="padding:40px;text-align:center;grid-column:1/-1"><div class="spinner spinner-dark"></div></div>';
   document.getElementById('catalog-tbody').innerHTML = loadingRow;
   document.getElementById('catalog-grid').innerHTML  = loadingGrid;
+  if (S.catView === 'artist') document.getElementById('catalog-artists').innerHTML = loadingGrid;
 
   google.script.run
     .withSuccessHandler(data => {
@@ -1317,24 +1352,92 @@ function loadCatalog(page) {
       condition: document.getElementById('filter-condition').value,
       genre: document.getElementById('filter-genre').value,
       category: document.getElementById('filter-category').value,
-      page: S.catPage, limit: 50,
+      // มุมมองศิลปิน: โหลดทั้งหมดครั้งเดียว (ไม่แบ่งหน้า) เพื่อไม่ให้อัลบั้มของศิลปินคนเดียวถูกตัดข้ามหน้า
+      page: S.catView === 'artist' ? 1 : S.catPage, limit: S.catView === 'artist' ? 5000 : 50,
     }, S.token);
 }
 
-function setView(v) {
+function setView(v, noLoad) {
   S.catView = v;
-  document.getElementById('btn-view-list').classList.toggle('active', v === 'list');
-  document.getElementById('btn-view-grid').classList.toggle('active', v === 'grid');
-  document.getElementById('catalog-list-view').style.display = v === 'list' ? '' : 'none';
-  document.getElementById('catalog-grid-view').style.display = v === 'grid' ? '' : 'none';
-  loadCatalog(1);
+  try { localStorage.setItem('vee_cat_view', v); } catch (e) {}
+  ['list', 'grid', 'artist'].forEach(k => {
+    document.getElementById('btn-view-' + k).classList.toggle('active', v === k);
+    document.getElementById('catalog-' + k + '-view').style.display = v === k ? '' : 'none';
+  });
+  if (!noLoad) loadCatalog(1);
 }
 
 function renderCatalog(data) {
   document.getElementById('catalog-subtitle').textContent =
     `แสดง ${data.records.length} จาก ${data.total} รายการ (หน้า ${data.page}/${data.totalPages||1})`;
-  if (S.catView === 'grid') renderCatalogGrid(data);
-  else                      renderCatalogList(data);
+  if (S.catView === 'artist')    renderCatalogArtist(data);
+  else if (S.catView === 'grid') renderCatalogGrid(data);
+  else                           renderCatalogList(data);
+}
+
+// ── มุมมองจัดกลุ่มตามศิลปิน ─────────────────────────────────────────────
+// backend เรียงมาแล้ว (ศิลปิน → ลำดับอัลบั้ม → ปี) จึงจัดกลุ่มจากแผ่นที่ติดกันได้เลย
+const artistKey = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+const firstLetter = s => { const t = String(s || '').trim(); if (!t) return '#'; const c = Array.from(t)[0].toUpperCase();
+  return /[A-Z]/.test(c) ? c : /[\u0E00-\u0E7F]/.test(c) ? c : '#'; };
+
+function renderCatalogArtist(data) {
+  const box = document.getElementById('catalog-artists');
+  const recs = data.records || [];
+  const groups = [];
+  recs.forEach(r => {
+    const k = artistKey(r.artist) || '—';
+    const g = groups[groups.length - 1];
+    if (g && g.key === k) g.items.push(r);
+    else groups.push({ key: k, name: (r.artist || '').trim() || 'ไม่ระบุศิลปิน', items: [r] });
+  });
+  document.getElementById('catalog-subtitle').textContent = `${fmt(groups.length)} ศิลปิน · ${fmt(recs.length)} แผ่น`;
+  if (!groups.length) { box.innerHTML = '<div style="padding:40px;text-align:center;color:var(--subtext)">ไม่พบข้อมูล</div>'; document.getElementById('art-letters').innerHTML = ''; return; }
+
+  const collapsed = S.artCollapsed || (S.artCollapsed = {});
+  const isAdmin = S.user?.role === 'Admin';
+  let html = '', lastLetter = null; const letters = [];
+  groups.forEach((g, gi) => {
+    const L = firstLetter(g.name);
+    if (L !== lastLetter) { letters.push(L); html += `<div class="art-letter-head" id="art-L-${letters.length - 1}">${esc(L)}</div>`; lastLetter = L; }
+    const nV = g.items.filter(r => r.type === 'Vinyl').length, nC = g.items.length - nV;
+    const cover = (g.items.find(r => r.image) || {}).image;
+    const parts = [nV ? `${nV} Vinyl` : '', nC ? `${nC} CD` : ''].filter(Boolean).join(' · ');
+    html += `
+      <section class="art-sec${collapsed[g.key] ? ' collapsed' : ''}" data-k="${esc(g.key)}">
+        <div class="art-head" onclick="toggleArtist(this.parentElement)">
+          <div class="art-avatar" ${cover ? `style="background-image:url('${esc(cover)}')"` : ''}>${cover ? '' : esc(Array.from(g.name)[0] || '?')}</div>
+          <div class="art-info">
+            <div class="art-name">${esc(g.name)}</div>
+            <div class="art-count">${g.items.length} อัลบั้ม${parts ? ' · ' + parts : ''}</div>
+          </div>
+          ${isAdmin && g.items.length > 1 ? `<button class="btn btn-ghost btn-sm" title="จัดลำดับอัลบั้ม" onclick="event.stopPropagation();openAlbumOrder(${esc(JSON.stringify(g.name))})">↕️</button>` : ''}
+          <span class="art-chev">▼</span>
+        </div>
+        <div class="art-body"><div class="record-grid">${g.items.map(recordCardHtml).join('')}</div></div>
+      </section>`;
+  });
+  box.innerHTML = html;
+  document.getElementById('art-letters').innerHTML = letters.map((L, i) =>
+    `<button onclick="document.getElementById('art-L-${i}').scrollIntoView({behavior:'smooth'})">${esc(L)}</button>`).join('');
+  updateToggleAllLabel();
+}
+
+function toggleArtist(sec) {
+  sec.classList.toggle('collapsed');
+  (S.artCollapsed || (S.artCollapsed = {}))[sec.dataset.k] = sec.classList.contains('collapsed');
+  updateToggleAllLabel();
+}
+function toggleAllArtists() {
+  const secs = [...document.querySelectorAll('#catalog-artists .art-sec')];
+  const collapse = secs.some(s => !s.classList.contains('collapsed'));
+  secs.forEach(s => { s.classList.toggle('collapsed', collapse); (S.artCollapsed || (S.artCollapsed = {}))[s.dataset.k] = collapse; });
+  updateToggleAllLabel();
+}
+function updateToggleAllLabel() {
+  const secs = [...document.querySelectorAll('#catalog-artists .art-sec')];
+  const anyOpen = secs.some(s => !s.classList.contains('collapsed'));
+  document.getElementById('art-toggle-all').textContent = anyOpen ? '⊟ ย่อทั้งหมด' : '⊞ ขยายทั้งหมด';
 }
 
 function renderCatalogList(data) {
@@ -1357,29 +1460,31 @@ function renderCatalogList(data) {
   renderPagination(data.page, data.totalPages, 'pagination-top');
 }
 
+function recordCardHtml(r) {
+  const imgHtml = r.image
+    ? `<div class="record-card-img"><img src="${esc(r.image)}" alt="${esc(r.album||'')}" loading="lazy" onerror="this.parentElement.innerHTML='🎵'"></div>`
+    : `<div class="record-card-img">🎵</div>`;
+  const pressNum = r.pressNum != null && r.pressNum !== '' ? String(r.pressNum) : '';
+  return `<div class="record-card" onclick="viewRecord('${esc(r.id)}')">
+    ${imgHtml}
+    <div class="record-card-body">
+      <div class="record-card-artist">${esc(r.artist||'')}</div>
+      <div class="record-card-album">${esc(r.album||'')}</div>
+      <div class="record-card-meta">
+        ${condBadge(r.condition)}
+        <span class="record-card-price">${r.price ? '฿'+fmtM(r.price) : ''}</span>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
+        ${typeBadge(r.type)}
+        ${pressNum ? `<span style="font-size:11px;color:var(--subtext);font-weight:700">#${esc(pressNum)}</span>` : '<span></span>'}
+      </div>
+    </div>
+  </div>`;
+}
+
 function renderCatalogGrid(data) {
   document.getElementById('catalog-grid').innerHTML = data.records.length
-    ? data.records.map(r => {
-        const imgHtml = r.image
-          ? `<div class="record-card-img"><img src="${esc(r.image)}" alt="${esc(r.album||'')}" loading="lazy" onerror="this.parentElement.innerHTML='🎵'"></div>`
-          : `<div class="record-card-img">🎵</div>`;
-        const pressNum = r.pressNum != null && r.pressNum !== '' ? String(r.pressNum) : '';
-        return `<div class="record-card" onclick="viewRecord('${esc(r.id)}')">
-          ${imgHtml}
-          <div class="record-card-body">
-            <div class="record-card-artist">${esc(r.artist||'')}</div>
-            <div class="record-card-album">${esc(r.album||'')}</div>
-            <div class="record-card-meta">
-              ${condBadge(r.condition)}
-              <span class="record-card-price">${r.price ? '฿'+fmtM(r.price) : ''}</span>
-            </div>
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
-              ${typeBadge(r.type)}
-              ${pressNum ? `<span style="font-size:11px;color:var(--subtext);font-weight:700">#${esc(pressNum)}</span>` : '<span></span>'}
-            </div>
-          </div>
-        </div>`;
-      }).join('')
+    ? data.records.map(recordCardHtml).join('')
     : '<div style="padding:40px;text-align:center;color:var(--subtext);grid-column:1/-1">ไม่พบข้อมูล</div>';
   renderPagination(data.page, data.totalPages, 'pagination-grid');
   renderPagination(data.page, data.totalPages, 'pagination-grid-top');
