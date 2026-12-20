@@ -507,6 +507,7 @@ tr:hover td { background: rgba(255,255,255,.02); }
 <link rel="stylesheet" href="crate.css?v=1">
 <script src="crate.js?v=1"></script>
 <script src="quick-login.js?v=1"></script>
+<script src="wishlist.js?v=1"></script>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 </head>
@@ -578,6 +579,7 @@ tr:hover td { background: rgba(255,255,255,.02); }
       <button class="nav-item active" onclick="navigate('dashboard')"><span class="icon">🏠</span> Dashboard</button>
       <button class="nav-item"        onclick="S.catPage=1;navigate('catalog')"  ><span class="icon">📀</span> Catalog</button>
       <button class="nav-item"        onclick="navigate('crate')"    ><span class="icon">🗃️</span> Crate Digging</button>
+      <button class="nav-item"        onclick="navigate('wishlist')" ><span class="icon">🎯</span> Wishlist</button>
       <button class="nav-item"        onclick="navigate('add')"      ><span class="icon">➕</span> เพิ่มแผ่น</button>
       <button class="nav-item"        onclick="navigate('security')" ><span class="icon">🔐</span> เข้าสู่ระบบด่วน</button>
       <div class="nav-label" style="margin-top:8px">Admin</div>
@@ -699,6 +701,9 @@ tr:hover td { background: rgba(255,255,255,.02); }
       </div>
       <div id="crate-root"><div style="padding:40px;text-align:center"><div class="spinner spinner-dark"></div></div></div>
     </div>
+
+    <!-- ══════ WISHLIST ══════ -->
+    <div id="page-wishlist" class="page" style="display:none"><div id="wishlist-root"></div></div>
 
     <!-- ══════ ADD / EDIT ══════ -->
     <div id="page-add" class="page" style="display:none">
@@ -972,6 +977,7 @@ function _makeRunnerInstance() {
     'setDiscogsTokenFromWeb','hasDiscogsToken',
     'registerDevice','deviceLogin','listDevices','revokeDevice','forgetThisDevice',
     'getArtistAlbums','setAlbumOrder','getArtists','setArtistImage',
+    'getWishlist','addWishlist','updateWishlist','deleteWishlist','checkWishlistNow','setWishlistSettings',
   ];
   actions.forEach(action => {
     inst[action] = function(...params) {
@@ -1148,6 +1154,7 @@ function navigate(page) {
   if (page === 'dashboard') loadDashboard();
   if (page === 'catalog')   loadCatalog(S.catPage || 1);
   if (page === 'crate')     loadCrate();
+  if (page === 'wishlist' && window.Wishlist) Wishlist.load();
   if (page === 'security' && window.QuickLogin) QuickLogin.renderSecurityPage();
   if (page === 'users')     loadUsers();
   if (page === 'settings')  loadSettings();
@@ -2033,6 +2040,7 @@ function hideImgError()    { document.getElementById('img-upload-error').style.d
 let _discogsResults = {};   // เก็บผลลัพธ์ไว้ใช้ตอนเลือก
 
 function openDiscogsSearch() {
+  window._discogsPick = null;   // ค้นเพื่อเติมฟอร์มเพิ่มแผ่น (ไม่ใช่ Wishlist)
   document.getElementById('discogs-query').value =
     (getVal('f-artist') + ' ' + getVal('f-album')).trim();
   document.getElementById('discogs-results').innerHTML =
@@ -2256,6 +2264,11 @@ function selectDiscogsRelease(id) {
   box.innerHTML = '<div style="padding:30px;text-align:center"><div class="spinner spinner-dark"></div><div style="margin-top:10px;font-size:12px;color:var(--subtext)">กำลังดึงรายละเอียด…</div></div>';
   google.script.run
     .withSuccessHandler(rel => {
+      // เรียกมาจาก Wishlist → ส่งข้อมูลกลับไปที่ฟอร์ม Wishlist แทน
+      if (window._discogsPick) {
+        const pick = window._discogsPick; window._discogsPick = null;
+        closeModal('discogs-modal'); pick(rel); return;
+      }
       // เติมข้อมูลลงฟอร์ม (เฉพาะช่องที่มีข้อมูลจาก Discogs)
       if (rel.artist) setVal('f-artist', rel.artist);
       if (rel.album)  setVal('f-album', rel.album);
