@@ -1,6 +1,10 @@
 <!DOCTYPE html>
 <html lang="th">
 <head>
+<script>
+  // มี session ค้างอยู่ → ซ่อนหน้า login ระหว่างตรวจ session (ไม่ให้หน้า login แวบขึ้นมาตอนรีเฟรช)
+  try { if (localStorage.getItem('vee_token')) document.documentElement.classList.add('booting'); } catch (e) {}
+</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>🎵 Vee Discography</title>
@@ -234,6 +238,10 @@ body:has(#app[style*="display: none"]) .menu-toggle { display: none; }
    APP LAYOUT
 ══════════════════════════════════════════════ */
 #app { display: none; min-height: 100vh; }
+html.booting #login-page { display: none !important; }
+html.booting body::after { content: '🎵'; position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 42px; background: var(--bg); z-index: 99999; animation: bootPulse 1.2s ease-in-out infinite; }
+@keyframes bootPulse { 50% { opacity: .35; } }
 
 #sidebar {
   position: fixed; top: 0; left: 0; width: var(--sidebar-w); height: 100vh;
@@ -508,8 +516,8 @@ tr:hover td { background: rgba(255,255,255,.02); }
 <script src="crate.js?v=1"></script>
 <script src="quick-login.js?v=1"></script>
 <script src="wishlist.js?v=1"></script>
-<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script defer src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 </head>
 <body>
 
@@ -1012,11 +1020,14 @@ function setToken(t) {
   S.token = t || null;
   try {
     sessionStorage.removeItem('vee_token');
-    if (t) localStorage.setItem('vee_token', t); else localStorage.removeItem('vee_token');
+    if (t) localStorage.setItem('vee_token', t); else { localStorage.removeItem('vee_token'); localStorage.removeItem('vee_user'); }
   } catch (e) {}
 }
 // ไม่มี session → ถ้าเครื่องนี้เปิดเข้าสู่ระบบด่วนไว้ ให้ไปหน้าปลดล็อก ไม่งั้นหน้า login ปกติ
+function endBoot_() { document.documentElement.classList.remove('booting'); }
+function cachedUser_() { try { return JSON.parse(localStorage.getItem('vee_user') || 'null'); } catch (e) { return null; } }
 function showStart() {
+  endBoot_();
   setToken(null);
   if (window.QuickLogin && QuickLogin.hasDevice()) QuickLogin.showUnlock(); else showLogin();
 }
@@ -1032,24 +1043,24 @@ const S = {
 };
 
 // ── Boot ──────────────────────────────────────────────────────────────────
-window.addEventListener('load', () => {
-  if (S.token) {
-    // ถ้ามี token ลองเข้าตรง app เลย
-    google.script.run
-      .withSuccessHandler(u => {
-        if (u) {
-          onLoggedIn(u);
-        } else {
-          // token ไม่ valid แล้ว
-          showStart();
-        }
-      })
-      .withFailureHandler(err => showStart())
-      .checkSession(S.token);
-  } else {
-    showStart();
-  }
-});
+function boot_() {
+  if (!S.token) { showStart(); return; }
+  // มี token + เคยเข้าระบบในเครื่องนี้ → เปิดแอปทันที แล้วค่อยตรวจ session เบื้องหลัง
+  const cached = cachedUser_();
+  if (cached) onLoggedIn(cached);
+  google.script.run
+    .withSuccessHandler(u => {
+      if (!u) { showStart(); return; }               // token หมดอายุ
+      if (!cached || cached.role !== u.role) onLoggedIn(u);
+      else { S.user = u; try { localStorage.setItem('vee_user', JSON.stringify(u)); } catch (e) {} }
+    })
+    .withFailureHandler(err => {
+      // เน็ตหลุดชั่วคราว → ถ้าเปิดแอปไว้แล้วก็ใช้ต่อ ไม่งั้นกลับหน้าเริ่ม
+      if (!cached) showStart();
+    })
+    .checkSession(S.token);
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot_); else boot_();
 
 function showLogin() {
   setToken(null);
@@ -1063,6 +1074,8 @@ function showLogin() {
 
 function onLoggedIn(user) {
   S.user = user;
+  endBoot_();
+  try { localStorage.setItem('vee_user', JSON.stringify(user)); } catch (e) {}
   document.getElementById('login-page').style.display = 'none';
   document.getElementById('app').style.display = 'block';
 
@@ -1458,6 +1471,7 @@ function avatarBg(name) {
 
 function loadArtists() {
   if (S.artOpen) { loadArtistAlbums(); return; }   // อยู่ในหน้าศิลปิน → โหลดอัลบั้มใหม่แทน
+  S.artistsStale = false;
   showArtistList();
   const box = document.getElementById('catalog-artists');
   box.innerHTML = '<div style="padding:40px;text-align:center;grid-column:1/-1"><div class="spinner spinner-dark"></div></div>';
@@ -1597,7 +1611,7 @@ function saveArtistImage(url) {
 
 function closeArtist() {
   S.artOpen = null;
-  if (!S.artists) { loadArtists(); return; }
+  if (!S.artists || S.artistsStale) { S.artistsStale = false; loadArtists(); return; }
   showArtistList();
   window.scrollTo(0, S.artScroll || 0);
 }
@@ -1815,9 +1829,15 @@ function submitRecord(e) {
     if (r.success) {
       if (r.moved) toast(`ย้ายไปชีต ${getVal('f-type')} แล้ว — รหัสใหม่ ${r.id}`, 'success');
       else toast((S.editId ? 'อัพเดตแล้ว' : 'เพิ่มแผ่นแล้ว') + (r.id ? ' — ' + r.id : ''), 'success');
+      const wasEdit = !!S.editId;
       S.editId = null;
       S.crateStale = true;
+      // ให้มุมมองศิลปินโหลดรายชื่อใหม่ (มีศิลปินใหม่/จำนวนอัลบั้มเปลี่ยน)
+      if (S.artOpen && String(S.artOpen).trim().toLowerCase() !== String(data.artist || '').trim().toLowerCase()) { S.artOpen = null; S.artists = null; }
+      else S.artistsStale = true;
       navigate('catalog');
+      // เพิ่มแผ่นใหม่ → เปิดรายละเอียดแผ่นที่เพิ่งบันทึกให้เห็นทันที
+      if (!wasEdit && r.id) setTimeout(() => viewRecord(r.id), 300);
     }
   };
   const err = e => { btn.disabled=false; btn.textContent=S.editId?'💾 อัพเดต':'💾 บันทึก'; handleErr(e); };
