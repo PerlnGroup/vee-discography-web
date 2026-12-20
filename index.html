@@ -179,6 +179,18 @@ select option { background: var(--surface); }
 .ad-name { font-size: 28px; font-weight: 800; line-height: 1.15; word-break: break-word; }
 .ad-meta { font-size: 13px; color: var(--subtext); margin: 6px 0 12px; }
 #ad-albums.record-grid { padding: 0; }
+.ad-img.editable { cursor: pointer; position: relative; }
+.ad-img.editable::after { content: '🖼️'; position: absolute; right: 4px; bottom: 4px; width: 30px; height: 30px; border-radius: 50%;
+  background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-size: 14px; }
+.ai-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 12px; }
+.ai-opt { cursor: pointer; text-align: center; }
+.ai-opt .ai-pic { width: 100%; aspect-ratio: 1 / 1; border-radius: 50%; overflow: hidden; background: var(--surface2);
+  border: 3px solid transparent; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--subtext);
+  transition: border-color .15s, transform .15s; }
+.ai-opt .ai-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ai-opt:hover .ai-pic { transform: scale(1.04); }
+.ai-opt.sel .ai-pic { border-color: var(--accent); }
+.ai-opt .ai-cap { font-size: 11px; color: var(--subtext); margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 768px) {
   .art-circles { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 18px 10px; }
   .ac-img { font-size: 28px; }
@@ -666,6 +678,7 @@ tr:hover td { background: rgba(255,255,255,.02); }
               <div class="ad-name" id="ad-name"></div>
               <div class="ad-meta" id="ad-meta"></div>
               <button class="btn btn-secondary btn-sm admin-only" id="ad-order-btn">↕️ จัดลำดับอัลบั้ม</button>
+              <button class="btn btn-secondary btn-sm admin-only" id="ad-imgpick-btn" onclick="openArtistImagePicker()">🖼️ เปลี่ยนรูปศิลปิน</button>
             </div>
           </div>
           <div class="record-grid" id="ad-albums"></div>
@@ -847,6 +860,21 @@ tr:hover td { background: rgba(255,255,255,.02); }
   </div>
 </div>
 
+<!-- ══════ MODAL: เลือกรูปศิลปิน ══════ -->
+<div class="modal-backdrop" id="artimg-modal">
+  <div class="modal" style="max-width:560px">
+    <div class="modal-header"><span id="artimg-title">🖼️ เลือกรูปศิลปิน</span><button class="modal-close" onclick="closeModal('artimg-modal')">✕</button></div>
+    <div class="modal-body">
+      <p style="font-size:12px;color:var(--subtext);margin-bottom:12px">แตะปกอัลบั้มที่ต้องการใช้เป็นรูปศิลปิน</p>
+      <div class="ai-grid" id="artimg-grid"></div>
+      <div style="display:flex;gap:8px;margin-top:16px">
+        <input type="url" id="artimg-url" placeholder="หรือวางลิงก์รูป (https://…)" style="flex:1">
+        <button class="btn btn-secondary btn-sm" onclick="saveArtistImage(getVal('artimg-url').trim())">ใช้ลิงก์นี้</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- ══════ MODAL: จัดลำดับอัลบั้ม ══════ -->
 <div class="modal-backdrop" id="order-modal">
   <div class="modal" style="max-width:560px">
@@ -943,7 +971,7 @@ function _makeRunnerInstance() {
     'uploadImageToDrive','searchDiscogs','getDiscogsRelease','searchCoverArt',
     'setDiscogsTokenFromWeb','hasDiscogsToken',
     'registerDevice','deviceLogin','listDevices','revokeDevice','forgetThisDevice',
-    'getArtistAlbums','setAlbumOrder','getArtists',
+    'getArtistAlbums','setAlbumOrder','getArtists','setArtistImage',
   ];
   actions.forEach(action => {
     inst[action] = function(...params) {
@@ -1476,12 +1504,19 @@ function showArtistList() {
 function openArtist(i) {
   const a = S.artists && S.artists[i]; if (!a) return;
   S.artOpen = a.name;
+  S.artIdx = i;
+  S.artAlbums = [];
   S.artScroll = window.scrollY;
   document.getElementById('art-list-wrap').style.display = 'none';
   document.getElementById('art-detail').style.display = '';
   const img = document.getElementById('ad-img');
   img.setAttribute('style', a.image ? '' : avatarBg(a.name));
   img.innerHTML = avatarHtml(a.name, a.image);
+  const isAdmin = S.user?.role === 'Admin';
+  img.classList.toggle('editable', isAdmin);
+  img.onclick = isAdmin ? openArtistImagePicker : null;
+  img.title = isAdmin ? 'เปลี่ยนรูปศิลปิน' : '';
+  document.getElementById('ad-imgpick-btn').style.display = isAdmin ? '' : 'none';
   document.getElementById('ad-name').textContent = a.name;
   document.getElementById('ad-meta').textContent =
     [`${a.count} อัลบั้ม`, a.vinyl ? `${a.vinyl} Vinyl` : '', a.cd ? `${a.cd} CD` : ''].filter(Boolean).join(' · ');
@@ -1499,6 +1534,7 @@ function loadArtistAlbums() {
   google.script.run
     .withSuccessHandler(list => {
       if (S.artOpen !== name) return;
+      S.artAlbums = list || [];
       grid.innerHTML = (list && list.length)
         ? list.map(recordCardHtml).join('')
         : '<div style="padding:40px;text-align:center;color:var(--subtext);grid-column:1/-1">ไม่พบอัลบั้ม</div>';
@@ -1508,6 +1544,48 @@ function loadArtistAlbums() {
       handleErr(err);
     })
     .getArtistAlbums(name, S.token);
+}
+
+// ── เลือกรูปศิลปินจากปกอัลบั้ม (Admin) ──────────────────────────────────
+function openArtistImagePicker() {
+  const a = S.artists && S.artists[S.artIdx]; if (!a) return;
+  const covers = [];
+  (S.artAlbums || []).forEach(r => { if (r.image && !covers.some(c => c.url === r.image)) covers.push({ url: r.image, cap: r.album }); });
+  document.getElementById('artimg-title').textContent = '🖼️ รูปของ ' + a.name;
+  document.getElementById('artimg-url').value = a.customImage && !covers.some(c => c.url === a.image) ? a.image : '';
+  const auto = `<div class="ai-opt${a.customImage ? '' : ' sel'}" onclick="saveArtistImage('')">
+      <div class="ai-pic">อัตโนมัติ<br>(ปกแรก)</div><div class="ai-cap">ค่าเริ่มต้น</div></div>`;
+  document.getElementById('artimg-grid').innerHTML = auto + (covers.length
+    ? covers.map((c, k) => `<div class="ai-opt${a.customImage && a.image === c.url ? ' sel' : ''}" onclick="saveArtistImage(S._aiCovers[${k}].url)">
+        <div class="ai-pic"><img src="${esc(c.url)}" alt="" loading="lazy"></div><div class="ai-cap">${esc(c.cap)}</div></div>`).join('')
+    : '<div style="grid-column:2/-1;color:var(--subtext);font-size:12px;align-self:center">ยังไม่มีปกอัลบั้มของศิลปินนี้ — วางลิงก์รูปด้านล่างได้</div>');
+  S._aiCovers = covers;
+  openModal('artimg-modal');
+}
+
+function saveArtistImage(url) {
+  const a = S.artists && S.artists[S.artIdx]; if (!a) return;
+  if (url && !/^https?:\/\//i.test(url)) { toast('ลิงก์รูปต้องขึ้นต้นด้วย https://', 'error'); return; }
+  google.script.run
+    .withSuccessHandler(() => {
+      const autoImg = ((S.artAlbums || []).find(r => r.image) || {}).image || '';
+      a.customImage = !!url;
+      a.image = url || autoImg;
+      // อัปเดตรูปในหน้าศิลปิน และวงกลมในหน้ารวม (ไม่ต้องโหลดใหม่)
+      const big = document.getElementById('ad-img');
+      big.setAttribute('style', a.image ? '' : avatarBg(a.name));
+      big.innerHTML = avatarHtml(a.name, a.image);
+      const circle = document.querySelectorAll('#catalog-artists .art-circle')[S.artIdx];
+      if (circle) {
+        const ci = circle.querySelector('.ac-img');
+        ci.setAttribute('style', a.image ? '' : avatarBg(a.name));
+        ci.innerHTML = avatarHtml(a.name, a.image);
+      }
+      closeModal('artimg-modal');
+      toast(url ? 'เปลี่ยนรูปศิลปินแล้ว' : 'กลับไปใช้ปกอัลบั้มแรกแล้ว', 'success');
+    })
+    .withFailureHandler(handleErr)
+    .setArtistImage(a.name, url || '', S.token);
 }
 
 function closeArtist() {
