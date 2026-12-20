@@ -339,7 +339,7 @@ tr:hover td { background: rgba(255,255,255,.02); }
 .modal-close { background: none; border: none; color: var(--subtext); font-size: 20px; line-height: 1; padding: 4px 8px; }
 .modal-close:hover { color: var(--text); }
 .modal-body   { padding: 20px; }
-.modal-footer { padding: 14px 20px; border-top: 1px solid var(--border); display: flex; gap: 10px; justify-content: flex-end; }
+.modal-footer { padding: 14px 20px; border-top: 1px solid var(--border); display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
 
 .form-grid  { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .form-group { display: flex; flex-direction: column; gap: 5px; }
@@ -814,6 +814,8 @@ tr:hover td { background: rgba(255,255,255,.02); }
     <div class="modal-body" id="view-modal-body"></div>
     <div class="modal-footer">
       <button class="btn btn-ghost"   onclick="closeModal('view-modal')">ปิด</button>
+      <button class="btn btn-secondary" id="view-copy-btn" title="คัดลอกข้อมูลเป็นข้อความ">📋 คัดลอกข้อความ</button>
+      <button class="btn btn-secondary" id="view-dup-btn" title="เพิ่มแผ่นใหม่โดยใช้ข้อมูลแผ่นนี้">⧉ ทำสำเนา</button>
       <button class="btn btn-secondary admin-only" id="view-order-btn" style="margin-right:auto">↕️ จัดลำดับอัลบั้ม</button>
       <button class="btn btn-primary" id="view-edit-btn">✏️ แก้ไข</button>
       <button class="btn btn-danger admin-only" id="view-delete-btn">🗑 ลบ</button>
@@ -1616,6 +1618,8 @@ function viewRecord(id) {
       ${r.image?`<img src="${esc(r.image)}" style="margin-top:12px;max-width:100%;border-radius:8px;max-height:200px;object-fit:contain">`:''}
     `;
     document.getElementById('view-edit-btn').onclick = () => { closeModal('view-modal'); editRecord(r); };
+    document.getElementById('view-copy-btn').onclick = () => copyRecordText(r);
+    document.getElementById('view-dup-btn').onclick  = () => { closeModal('view-modal'); duplicateRecord(r); };
     document.getElementById('view-delete-btn').onclick = () => confirmDelete(r.id, `${r.artist} — ${r.album}`);
     document.getElementById('view-delete-btn').style.display = S.user?.role==='Admin' ? '' : 'none';
     const ordBtn = document.getElementById('view-order-btn');
@@ -1647,6 +1651,57 @@ function editRecord(r) {
   setVal('f-image-url', r.image || '');
   if (r.image) setImagePreview(r.image);
   else         clearImagePreview();
+}
+
+// ── คัดลอกข้อมูลแผ่นเป็นข้อความ (วางในแชต/โน้ตได้) ──────────────────────
+function recordToText(r) {
+  const line = (label, v) => (v !== '' && v != null) ? `${label}: ${v}` : '';
+  const money = v => (v !== '' && v != null && !isNaN(v)) ? '฿' + Number(v).toLocaleString('th') : '';
+  return [
+    `${r.artist || '—'} — ${r.album || '—'}`,
+    [r.type, r.year, r.condition].filter(Boolean).join(' · '),
+    line('แนวเพลง', r.genre),
+    line('ค่ายเพลง', r.label),
+    line('หมายเลขลิมิเต็ด', r.pressNum),
+    line('หมวดเพลง', r.category),
+    line('ราคาซื้อ', money(r.price)),
+    line('ราคารีเซล', money(r.resale)),
+    line('วันที่ซื้อ', r.dateBuy),
+    line('หมายเหตุ', r.note),
+    line('รหัส', r.id),
+  ].filter(Boolean).join('\n');
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch (e) {   // สำรองสำหรับเบราว์เซอร์ที่ไม่ให้ใช้ clipboard API
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:-1000px;opacity:0';
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+    let ok = false; try { ok = document.execCommand('copy'); } catch (e2) {}
+    ta.remove(); return ok;
+  }
+}
+
+async function copyRecordText(r) {
+  const ok = await copyText(recordToText(r));
+  toast(ok ? 'คัดลอกข้อมูลแล้ว' : 'คัดลอกไม่สำเร็จ', ok ? 'success' : 'error');
+}
+
+// ── ทำสำเนา: เปิดฟอร์มเพิ่มแผ่นใหม่พร้อมข้อมูลจากแผ่นนี้ ─────────────────
+function duplicateRecord(r) {
+  S.editId = null;
+  navigate('add');   // รีเซ็ตฟอร์มก่อน แล้วค่อยเติม
+  document.getElementById('add-page-title').textContent = `เพิ่มแผ่นใหม่ (สำเนาจาก ${r.id})`;
+  document.getElementById('submit-btn').textContent = '💾 บันทึก';
+  // หมายเลขลิมิเต็ด / วันที่ซื้อ / ราคาซื้อ มักต่างกันในแต่ละแผ่น → เว้นว่างให้กรอกใหม่
+  ['type','condition','artist','album','year','genre','label','resale','note','category']
+    .forEach(k => setVal('f-' + k, r[k]));
+  setVal('f-image', r.image || '');
+  setVal('f-image-url', r.image || '');
+  if (r.image) setImagePreview(r.image); else clearImagePreview();
+  toast('คัดลอกข้อมูลมาแล้ว — แก้ประเภท/สภาพ/ราคา แล้วกดบันทึก', 'info');
+  document.getElementById('f-type').focus();
 }
 
 function confirmDelete(id, label) {
