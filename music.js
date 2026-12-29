@@ -410,6 +410,7 @@
   // ── ในหน้ารายละเอียดแผ่น ────────────────────────────────────────
   function renderInDetail(r) {
     if (!isAdmin() || !r || !r.id) return;
+    mount();
     const body = document.getElementById('view-modal-body');
     let sec = document.getElementById('mus-sec');
     if (!sec) { sec = document.createElement('div'); sec.id = 'mus-sec'; sec.className = 'mus-sec'; body.insertBefore(sec, body.children[1] || null); }
@@ -472,6 +473,7 @@
 
   // ── หน้า "คลังเพลง" ─────────────────────────────────────────────
   function loadPage() {
+    mount();
     const root = document.getElementById('music-root');
     root.innerHTML = header() + '<div style="padding:40px;text-align:center"><div class="spinner spinner-dark"></div></div>';
     loadIndex(renderPage);
@@ -595,6 +597,7 @@
   function onLogin() {
     const nav = document.getElementById('nav-music');
     if (nav) nav.style.display = isAdmin() ? '' : 'none';
+    if (isAdmin()) mount();
     if (isAdmin()) loadIndex(ix => { if (ix && ix.clientId) loadGis().catch(() => {}); });
   }
 
