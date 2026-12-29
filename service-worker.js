@@ -3,7 +3,7 @@
  *  ทำให้ติดตั้งเป็น PWA ได้ + cache หน้าเว็บสำหรับเปิดเร็ว/ออฟไลน์
  * ═══════════════════════════════════════════════════════════════ */
 
-const CACHE_NAME = 'vee-discography-v20';
+const CACHE_NAME = 'vee-discography-v21';
 
 // ไฟล์ที่ cache ไว้ (app shell)
 const APP_SHELL = [
@@ -39,7 +39,7 @@ self.addEventListener('fetch', event => {
   const url = event.request.url;
 
   // ไม่ cache request ที่ยิงไป Apps Script backend
-  if (url.includes('script.google.com') || url.includes('script.googleusercontent.com')) {
+  if (url.includes('script.google.com') || url.includes('script.googleusercontent.com') || url.includes('googleapis.com')) {
     return; // ปล่อยให้ browser จัดการปกติ (network)
   }
 

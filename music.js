@@ -1,0 +1,486 @@
+/* ═══════════════════════════════════════════════════════════════
+ *  VEE DISCOGRAPHY — คลังเพลงส่วนตัว (เล่นไฟล์จาก Google Drive)
+ *  - เฉพาะ Admin
+ *  - ไฟล์อยู่ใน Drive แบบส่วนตัว → เบราว์เซอร์ขอสิทธิ์ "อ่าน Drive อย่างเดียว" จาก Google เอง
+ *    (Google Identity Services + OAuth Client ID ของผู้ใช้) แล้วดึงไฟล์ผ่าน Drive API
+ *  ใช้ helper จาก index.html: google.script.run, S, esc, toast, handleErr, fmt
+ * ═══════════════════════════════════════════════════════════════ */
+(function () {
+  const M = {
+    index: null,            // { rootUrl, records: { id: {tracks, artist, album, image} } }
+    tok: null, tokExp: 0, authWait: [], tokenClient: null, gisLoading: null,
+    queue: [], idx: -1,
+    blobs: new Map(),       // fileId → objectURL (เก็บไม่เกิน 3)
+    loadingId: null,
+    unlocked: false,
+  };
+  const isAdmin = () => S.user && S.user.role === 'Admin';
+  const Q_KEY = 'vee_mq';                       // 'lossy' (ประหยัด) | 'lossless' (เต็ม)
+  const quality = () => { try { return localStorage.getItem(Q_KEY) || 'lossy'; } catch (e) { return 'lossy'; } };
+  const pickFile = t => (quality() === 'lossless' ? (t.lossless || t.lossy) : (t.lossy || t.lossless));
+  const mmss = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  const mb = b => (b / 1048576).toFixed(1) + ' MB';
+  const run = () => google.script.run;
+
+  // ── CSS + player bar ────────────────────────────────────────────
+  const css = `
+  #mp-bar{position:fixed;left:0;right:0;bottom:0;z-index:900;background:rgba(22,33,62,.97);backdrop-filter:blur(10px);
+    border-top:1px solid var(--border);display:none;padding:8px 14px calc(8px + env(safe-area-inset-bottom));}
+  body.mp-on{padding-bottom:84px}
+  #mp-bar .mp-row{display:flex;align-items:center;gap:12px;max-width:1100px;margin:0 auto}
+  #mp-cover{width:48px;height:48px;border-radius:6px;object-fit:cover;background:var(--surface);flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:22px;overflow:hidden}
+  #mp-cover img{width:100%;height:100%;object-fit:cover}
+  .mp-info{flex:1;min-width:0}
+  .mp-title{font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mp-sub{font-size:11px;color:var(--subtext);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mp-btn{background:none;border:none;color:var(--text);font-size:20px;cursor:pointer;padding:6px;border-radius:50%;line-height:1}
+  .mp-btn:hover{background:var(--surface)}
+  .mp-btn.big{font-size:26px}
+  .mp-prog{display:flex;align-items:center;gap:8px;max-width:1100px;margin:4px auto 0;font-size:10px;color:var(--subtext)}
+  .mp-prog input{flex:1;accent-color:var(--accent);height:4px}
+  .mus-sec{margin-top:16px;border-top:1px solid var(--border);padding-top:14px}
+  .mus-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+  .mus-tracks{display:flex;flex-direction:column;gap:2px;max-height:300px;overflow:auto}
+  .mus-tr{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;cursor:pointer;font-size:13px}
+  .mus-tr:hover{background:var(--surface2)}
+  .mus-tr.on{background:var(--surface2);color:var(--accent);font-weight:700}
+  .mus-no{width:22px;text-align:right;color:var(--subtext);font-size:11px;flex-shrink:0}
+  .mus-fmt{font-size:10px;color:var(--subtext);text-transform:uppercase;flex-shrink:0}
+  .mus-badge{font-size:12px}
+  .mus-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+  .mus-al{cursor:pointer}
+  .mus-al .im{aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:36px;position:relative}
+  .mus-al .im img{width:100%;height:100%;object-fit:cover}
+  .mus-al .pl{position:absolute;right:8px;bottom:8px;width:38px;height:38px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-size:16px;opacity:0;transition:.15s}
+  .mus-al:hover .pl{opacity:1}
+  .mus-al .t{font-weight:700;font-size:13px;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mus-al .a{font-size:11px;color:var(--subtext);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  @media (max-width:768px){.mp-hide-sm{display:none}}`;
+
+  let audio = null;
+  function mount() {
+    if (audio) return;
+    const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+    const bar = document.createElement('div');
+    bar.id = 'mp-bar';
+    bar.innerHTML = `
+      <div class="mp-row">
+        <div id="mp-cover">🎵</div>
+        <div class="mp-info"><div class="mp-title" id="mp-title">—</div><div class="mp-sub" id="mp-sub"></div></div>
+        <button class="mp-btn mp-hide-sm" onclick="Music.prev()" title="ก่อนหน้า">⏮</button>
+        <button class="mp-btn big" id="mp-play" onclick="Music.toggle()" title="เล่น/หยุด">▶️</button>
+        <button class="mp-btn" onclick="Music.next()" title="ถัดไป">⏭</button>
+        <button class="mp-btn mp-hide-sm" onclick="Music.openCurrent()" title="ดูรายละเอียดแผ่น">💿</button>
+        <button class="mp-btn" onclick="Music.stop()" title="ปิดเครื่องเล่น" style="font-size:15px">✕</button>
+      </div>
+      <div class="mp-prog"><span id="mp-cur">0:00</span><input type="range" id="mp-seek" min="0" max="1000" value="0"><span id="mp-dur">0:00</span></div>`;
+    document.body.appendChild(bar);
+    audio = new Audio();
+    audio.preload = 'auto';
+    audio.addEventListener('timeupdate', onTime);
+    audio.addEventListener('loadedmetadata', onTime);
+    audio.addEventListener('play', () => setPlayIcon(true));
+    audio.addEventListener('pause', () => setPlayIcon(false));
+    audio.addEventListener('ended', () => next(true));
+    audio.addEventListener('error', () => { if (M.idx >= 0 && audio.src && !audio.src.startsWith('data:')) { toast('เล่นไฟล์นี้ไม่ได้ (เบราว์เซอร์อาจไม่รองรับไฟล์ชนิดนี้) — ข้ามไปเพลงถัดไป', 'error'); setTimeout(() => next(true), 1200); } });
+    const seek = document.getElementById('mp-seek');
+    seek.addEventListener('input', () => { if (audio.duration) audio.currentTime = seek.value / 1000 * audio.duration; });
+    if ('mediaSession' in navigator) {
+      const ms = navigator.mediaSession;
+      ms.setActionHandler('play', () => audio.play());
+      ms.setActionHandler('pause', () => audio.pause());
+      ms.setActionHandler('previoustrack', () => prev());
+      ms.setActionHandler('nexttrack', () => next());
+      try { ms.setActionHandler('seekto', d => { if (d.seekTime != null) audio.currentTime = d.seekTime; }); } catch (e) {}
+    }
+  }
+
+  function setPlayIcon(p) { const b = document.getElementById('mp-play'); if (b) b.textContent = p ? '⏸' : '▶️'; }
+  function onTime() {
+    const d = audio.duration || 0, c = audio.currentTime || 0;
+    document.getElementById('mp-cur').textContent = mmss(c);
+    document.getElementById('mp-dur').textContent = mmss(d);
+    document.getElementById('mp-seek').value = d ? Math.round(c / d * 1000) : 0;
+    if ('mediaSession' in navigator && d && navigator.mediaSession.setPositionState) {
+      try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(c, d), playbackRate: 1 }); } catch (e) {}
+    }
+  }
+
+  // iOS/Safari: ต้องเริ่ม play() ภายใน "การแตะ" — ปลดล็อกด้วยเสียงเงียบก่อนไปโหลดไฟล์จริง
+  const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+  function unlock() {
+    mount();
+    if (M.unlocked) return;
+    M.unlocked = true;
+    try { audio.src = SILENT; const p = audio.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+  }
+
+  // ── สิทธิ์อ่าน Drive (Sign in with Google) ───────────────────────
+  const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+  const clientId = () => (M.index && M.index.clientId) || '';
+
+  function loadGis() {
+    if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
+    if (M.gisLoading) return M.gisLoading;
+    M.gisLoading = new Promise((res, rej) => {
+      const sc = document.createElement('script');
+      sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true;
+      sc.onload = () => res(); sc.onerror = () => { M.gisLoading = null; rej(new Error('โหลดระบบ Sign in with Google ไม่ได้')); };
+      document.head.appendChild(sc);
+    });
+    return M.gisLoading;
+  }
+
+  function settleAuth(err, tok) {
+    const w = M.authWait; M.authWait = [];
+    w.forEach(p => (err ? p.rej(err) : p.res(tok)));
+  }
+
+  function tokenClient() {
+    if (M.tokenClient) return M.tokenClient;
+    if (!(window.google && google.accounts && google.accounts.oauth2) || !clientId()) return null;
+    M.tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: clientId(), scope: SCOPE, prompt: '',
+      login_hint: (S.user && S.user.email) || undefined,
+      callback: r => {
+        if (r && r.access_token) {
+          M.tok = r.access_token; M.tokExp = Date.now() + ((Number(r.expires_in) || 3600) - 120) * 1000;
+          settleAuth(null, M.tok);
+        } else settleAuth(new Error('Google ไม่อนุญาต' + (r && r.error ? ' (' + r.error + ')' : '')));
+      },
+      error_callback: e => {
+        const t = e && e.type;
+        settleAuth(new Error(t === 'popup_failed_to_open' ? 'NEED_TAP' : t === 'popup_closed' ? 'ปิดหน้าต่าง Google ก่อนอนุญาต' : 'ขอสิทธิ์ Google ไม่สำเร็จ'));
+      },
+    });
+    return M.tokenClient;
+  }
+
+  /** เรียกตอน "แตะ" (ก่อน await ใด ๆ) เพื่อให้ป๊อปอัป Google ไม่โดนบล็อก */
+  function primeAuth() {
+    if (M.tok && Date.now() < M.tokExp) return;
+    const tc = tokenClient();
+    if (tc && !M.authWait.length) { M.authWait.push({ res: () => {}, rej: () => {} }); tc.requestAccessToken(); }
+  }
+
+  function getToken(force) {
+    if (force) { M.tok = null; M.tokExp = 0; }
+    if (M.tok && Date.now() < M.tokExp) return Promise.resolve(M.tok);
+    if (!clientId()) return Promise.reject(new Error('ยังไม่ได้ตั้งค่า Google Client ID — ไปที่หน้า 🎧 คลังเพลง'));
+    return loadGis().then(() => new Promise((res, rej) => {
+      const first = !M.authWait.length;
+      M.authWait.push({ res, rej });
+      if (first) { const tc = tokenClient(); if (tc) tc.requestAccessToken(); else settleAuth(new Error('ระบบ Google ยังไม่พร้อม')); }
+    }));
+  }
+
+  function signOutGoogle() {
+    if (M.tok && window.google && google.accounts && google.accounts.oauth2) google.accounts.oauth2.revoke(M.tok, () => {});
+    M.tok = null; M.tokExp = 0;
+    toast('ยกเลิกสิทธิ์อ่าน Drive แล้ว — ครั้งหน้าจะถามใหม่', 'info');
+  }
+
+  async function fetchBlobUrl(fileId) {
+    if (M.blobs.has(fileId)) return M.blobs.get(fileId);
+    let tok = await getToken();
+    const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?alt=media';
+    let r = await fetch(url, { headers: { Authorization: 'Bearer ' + tok } });
+    if (r.status === 401) { tok = await getToken(true); r = await fetch(url, { headers: { Authorization: 'Bearer ' + tok } }); }
+    if (!r.ok) throw new Error('ดึงไฟล์จาก Drive ไม่ได้ (HTTP ' + r.status + ')');
+    const u = URL.createObjectURL(await r.blob());
+    M.blobs.set(fileId, u);
+    // เก็บแคชไว้แค่เพลงปัจจุบัน + ถัดไป + ก่อนหน้า
+    while (M.blobs.size > 3) {
+      const k = M.blobs.keys().next().value;
+      if (cur() && pickFile(cur()).id === k) break;
+      URL.revokeObjectURL(M.blobs.get(k)); M.blobs.delete(k);
+    }
+    return u;
+  }
+
+  // ── queue / playback ───────────────────────────────────────────
+  const cur = () => M.queue[M.idx];
+
+  function playQueue(tracks, start) {
+    unlock(); primeAuth();
+    M.queue = tracks;
+    M.idx = -1;
+    loadIdx(start || 0);
+  }
+
+  async function loadIdx(i) {
+    if (i < 0 || i >= M.queue.length) return;
+    M.idx = i;
+    const t = M.queue[i];
+    const f = pickFile(t);
+    showBar(t, true);
+    const myId = f.id; M.loadingId = myId;
+    try {
+      const u = await fetchBlobUrl(f.id);
+      if (M.loadingId !== myId) return;          // ผู้ใช้กดเปลี่ยนเพลงระหว่างโหลด
+      audio.src = u;
+      await audio.play().catch(e => { setPlayIcon(false); if (e && e.name === 'NotAllowedError') toast('แตะ ▶️ เพื่อเริ่มเล่น', 'info'); });
+      showBar(t, false);
+      markPlaying();
+      prefetch(i + 1);
+    } catch (e) {
+      if (M.loadingId !== myId) return;
+      showBar(t, false);
+      setPlayIcon(false);
+      if (e && e.message === 'NEED_TAP') toast('แตะ ▶️ เพื่อยืนยันสิทธิ์ Google แล้วเล่นต่อ', 'info');
+      else toast((e && e.message) || 'เล่นไม่ได้', 'error');
+    }
+  }
+
+  function prefetch(i) {
+    const t = M.queue[i];
+    if (!t) return;
+    setTimeout(() => fetchBlobUrl(pickFile(t).id).catch(() => {}), 1500);
+  }
+
+  function next(auto) {
+    if (M.idx + 1 < M.queue.length) { if (!auto) { unlock(); primeAuth(); } loadIdx(M.idx + 1); }
+    else if (auto) { setPlayIcon(false); }
+  }
+  function prev() {
+    if (audio && audio.currentTime > 4) { audio.currentTime = 0; return; }
+    if (M.idx > 0) { primeAuth(); loadIdx(M.idx - 1); }
+  }
+  function toggle() {
+    if (!audio || !audio.src || audio.src.startsWith('data:')) { if (M.idx >= 0) { unlock(); primeAuth(); loadIdx(M.idx); } return; }
+    if (audio.paused) audio.play(); else audio.pause();
+  }
+  function stop() {
+    if (audio) { audio.pause(); audio.removeAttribute('src'); audio.load(); }
+    M.blobs.forEach(u => URL.revokeObjectURL(u)); M.blobs.clear();
+    M.queue = []; M.idx = -1; M.loadingId = null;
+    document.getElementById('mp-bar').style.display = 'none';
+    document.body.classList.remove('mp-on');
+    markPlaying();
+  }
+
+  function showBar(t, loading) {
+    const bar = document.getElementById('mp-bar');
+    bar.style.display = 'block';
+    document.body.classList.add('mp-on');
+    document.getElementById('mp-cover').innerHTML = t.image ? `<img src="${esc(t.image)}" alt="">` : '🎵';
+    document.getElementById('mp-title').textContent = (loading ? '⏳ ' : '') + t.title;
+    document.getElementById('mp-sub').textContent = [t.artist, t.album].filter(Boolean).join(' · ') + `  (${M.idx + 1}/${M.queue.length})`;
+    if ('mediaSession' in navigator && !loading) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: t.title, artist: t.artist || '', album: t.album || '',
+          artwork: t.image ? [{ src: t.image, sizes: '512x512' }] : [],
+        });
+      } catch (e) {}
+    }
+  }
+
+  function markPlaying() {
+    const t = cur();
+    document.querySelectorAll('.mus-tr').forEach(el => {
+      el.classList.toggle('on', !!t && el.dataset.rec === t.recordId && Number(el.dataset.i) === t.i);
+    });
+  }
+
+  function openCurrent() { const t = cur(); if (t && typeof viewRecord === 'function') viewRecord(t.recordId); }
+
+  // ── index (ใครมีเพลง) ──────────────────────────────────────────
+  function loadIndex(cb) {
+    if (!isAdmin()) return;
+    run().withSuccessHandler(ix => { M.index = ix; if (cb) cb(ix); refreshBadges(); })
+      .withFailureHandler(() => {}).getMusicIndex(S.token);
+  }
+  function has(id) { return !!(M.index && M.index.records && M.index.records[id]); }
+  function refreshBadges() {
+    document.querySelectorAll('.record-card[data-id]').forEach(c => {
+      const id = c.dataset.id;
+      let b = c.querySelector('.mus-badge');
+      if (has(id) && !b) { const span = document.createElement('span'); span.className = 'mus-badge'; span.title = 'มีไฟล์เพลง'; span.textContent = '🎧'; const m = c.querySelector('.record-card-meta'); if (m) m.appendChild(span); }
+      else if (!has(id) && b) b.remove();
+    });
+  }
+
+  // ── ในหน้ารายละเอียดแผ่น ────────────────────────────────────────
+  function renderInDetail(r) {
+    if (!isAdmin() || !r || !r.id) return;
+    const body = document.getElementById('view-modal-body');
+    let sec = document.getElementById('mus-sec');
+    if (!sec) { sec = document.createElement('div'); sec.id = 'mus-sec'; sec.className = 'mus-sec'; body.insertBefore(sec, body.children[1] || null); }
+    sec.dataset.rec = r.id;
+    sec.innerHTML = `<div class="mus-head"><b>🎧 เพลง</b><span style="font-size:12px;color:var(--subtext)">กำลังตรวจ…</span></div>`;
+    run().withSuccessHandler(res => {
+      if (sec.dataset.rec !== r.id) return;
+      const tracks = (res && res.tracks) || [];
+      if (M.index && M.index.records) {
+        if (tracks.length) M.index.records[r.id] = Object.assign(M.index.records[r.id] || {}, { tracks: tracks.length, artist: r.artist, album: r.album, image: r.image });
+        else delete M.index.records[r.id];
+        refreshBadges();
+      }
+      if (!tracks.length) {
+        sec.innerHTML = `<div class="mus-head"><b>🎧 เพลง</b></div>
+          <div style="font-size:12px;color:var(--subtext);line-height:1.7;margin-bottom:10px">
+            ${res && res.folderId ? 'โฟลเดอร์ยังว่าง — ลากไฟล์เพลง (FLAC / MP3 / M4A) ใส่โฟลเดอร์ แล้วกด 🔄 ตรวจอีกครั้ง'
+              : 'ยังไม่มีไฟล์เพลงของแผ่นนี้ — กดสร้างโฟลเดอร์ แล้วลากไฟล์เพลงใส่ใน Google Drive'}</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            ${res && res.folderUrl ? `<a class="btn btn-secondary btn-sm" href="${esc(res.folderUrl)}" target="_blank" rel="noopener">📁 เปิดโฟลเดอร์</a>`
+              : `<button class="btn btn-secondary btn-sm" onclick="Music.createFolder('${esc(r.id)}', this)">📁 สร้างโฟลเดอร์เพลง</button>`}
+            <button class="btn btn-ghost btn-sm" onclick="Music.renderInDetail(Music._rec)">🔄 ตรวจอีกครั้ง</button>
+          </div>`;
+        M._rec = r;
+        return;
+      }
+      M._rec = r;
+      if (!clientId()) {
+        sec.innerHTML = `<div class="mus-head"><b>🎧 เพลง (${tracks.length})</b></div><div style="font-size:12px;color:var(--subtext)">
+          มีไฟล์เพลงแล้ว แต่ยังไม่ได้ตั้งค่าการเชื่อม Google Drive — <a href="#" style="color:var(--accent)" onclick="closeModal('view-modal');navigate('music');return false">ไปตั้งค่าที่หน้า 🎧 คลังเพลง</a></div>`;
+        return;
+      }
+      const q = tracks.map((t, i) => Object.assign({}, t, { i: i, recordId: r.id, artist: r.artist, album: r.album, image: r.image }));
+      M._detailQueue = q;
+      let lastDisc = null;
+      const rows = q.map((t, i) => {
+        const f = pickFile(t);
+        const discHead = t.disc && t.disc !== lastDisc ? `<div style="font-size:11px;color:var(--subtext);margin:6px 10px 2px">${esc(t.disc)}</div>` : '';
+        lastDisc = t.disc;
+        return discHead + `<div class="mus-tr" data-rec="${esc(r.id)}" data-i="${i}" onclick="Music.playDetail(${i})">
+          <span class="mus-no">${t.no != null ? t.no : i + 1}</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.title)}</span>
+          <span class="mus-fmt">${esc(f.ext)} · ${mb(f.size)}</span></div>`;
+      }).join('');
+      sec.innerHTML = `<div class="mus-head"><b>🎧 เพลง (${q.length})</b>
+          <div style="display:flex;gap:6px">
+            <button class="btn btn-primary btn-sm" onclick="Music.playDetail(0)">▶️ เล่นทั้งแผ่น</button>
+            <a class="btn btn-ghost btn-sm" href="${esc(res.folderUrl)}" target="_blank" rel="noopener" title="เปิดโฟลเดอร์ใน Drive">📁</a>
+          </div></div><div class="mus-tracks">${rows}</div>`;
+      markPlaying();
+    }).withFailureHandler(err => {
+      sec.innerHTML = `<div class="mus-head"><b>🎧 เพลง</b></div><div style="font-size:12px;color:var(--accent)">❌ ${esc((err && err.message) || 'โหลดไม่ได้')}</div>`;
+    }).getTracks(r.id, S.token);
+  }
+
+  function playDetail(i) { if (M._detailQueue) playQueue(M._detailQueue.slice(), i); }
+
+  function createFolder(id, btn) {
+    const w = window.open('about:blank', '_blank');   // เปิดแท็บไว้ก่อน (มือถือบล็อก popup หลัง await)
+    btn.disabled = true; btn.textContent = 'กำลังสร้าง…';
+    run().withSuccessHandler(f => {
+      if (w) w.location.href = f.url; else window.open(f.url, '_blank');
+      toast('สร้างโฟลเดอร์ "' + f.name + '" แล้ว — ลากไฟล์เพลงใส่ แล้วกด 🔄 ตรวจอีกครั้ง', 'success');
+      renderInDetail(M._rec);
+    }).withFailureHandler(err => { if (w) w.close(); btn.disabled = false; btn.textContent = '📁 สร้างโฟลเดอร์เพลง'; handleErr(err); })
+      .createMusicFolder(id, S.token);
+  }
+
+  // ── หน้า "คลังเพลง" ─────────────────────────────────────────────
+  function loadPage() {
+    const root = document.getElementById('music-root');
+    root.innerHTML = header() + '<div style="padding:40px;text-align:center"><div class="spinner spinner-dark"></div></div>';
+    loadIndex(renderPage);
+  }
+
+  function header() {
+    const q = quality();
+    return `<div class="top-bar">
+      <div><div class="page-title">🎧 คลังเพลง</div><div class="page-subtitle" id="music-sub">ไฟล์เพลงของแผ่นในคอลเลกชัน เก็บใน Google Drive ของคุณ</div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select onchange="Music.setQuality(this.value)" style="width:auto" title="คุณภาพเสียง">
+          <option value="lossy" ${q === 'lossy' ? 'selected' : ''}>🔋 ประหยัด (MP3/M4A ก่อน)</option>
+          <option value="lossless" ${q === 'lossless' ? 'selected' : ''}>💎 เต็ม (FLAC ก่อน)</option>
+        </select>
+        <button class="btn btn-ghost btn-sm" onclick="Music.shuffle()">🔀 สุ่มอัลบั้ม</button>
+        <button class="btn btn-secondary btn-sm" id="mus-scan-btn" onclick="Music.scan()">🔄 สแกนคลังเพลง</button>
+        ${M.index && M.index.rootUrl ? `<a class="btn btn-ghost btn-sm" href="${esc(M.index.rootUrl)}" target="_blank" rel="noopener">📁 เปิดใน Drive</a>` : ''}
+        ${clientId() ? `<button class="btn btn-ghost btn-sm" onclick="Music.signOutGoogle()" title="ยกเลิกสิทธิ์อ่าน Drive ในเบราว์เซอร์นี้">🔓</button>` : ''}
+      </div></div>`;
+  }
+
+  function albums() {
+    const rec = (M.index && M.index.records) || {};
+    return Object.keys(rec).map(id => Object.assign({ id: id }, rec[id]))
+      .sort((a, b) => String(a.artist || '').localeCompare(String(b.artist || ''), 'th') || String(a.album || '').localeCompare(String(b.album || ''), 'th'));
+  }
+
+  function setupCard() {
+    const origin = location.origin;
+    return `<div class="card" style="margin-bottom:18px"><div class="card-body" style="line-height:1.8;font-size:13px">
+      <div style="font-weight:700;font-size:15px;margin-bottom:6px">🔐 ตั้งค่าครั้งแรก: เชื่อม Google Drive แบบอ่านอย่างเดียว</div>
+      <div style="color:var(--subtext)">สร้าง OAuth Client ID ใน <a href="https://console.cloud.google.com/" target="_blank" rel="noopener" style="color:var(--accent)">Google Cloud Console</a> (ฟรี) ด้วยบัญชีที่เก็บไฟล์เพลง:</div>
+      <ol style="padding-left:20px;margin:6px 0">
+        <li>สร้างโปรเจกต์ใหม่ เช่น <b>Vee Discography</b></li>
+        <li>APIs &amp; Services → Library → เปิด <b>Google Drive API</b></li>
+        <li>OAuth consent screen (Google Auth Platform) → External → ใส่ชื่อแอปและอีเมล → Audience: เพิ่มอีเมลตัวเองเป็น <b>Test user</b></li>
+        <li>Data access → Add scope → <code>…/auth/drive.readonly</code></li>
+        <li>Clients → Create client → <b>Web application</b> → Authorized JavaScript origins: <code>${esc(origin)}</code></li>
+        <li>คัดลอก <b>Client ID</b> มาวางด้านล่าง</li>
+      </ol>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        <input type="text" id="mus-client" placeholder="xxxxxxxx-xxxx.apps.googleusercontent.com" style="flex:1;min-width:240px">
+        <button class="btn btn-primary btn-sm" onclick="Music.saveClientId()">💾 บันทึก</button>
+      </div></div></div>`;
+  }
+
+  function saveClientId(clear) {
+    const v = clear ? '' : (document.getElementById('mus-client') || {}).value || '';
+    run().withSuccessHandler(r => {
+      M.index = Object.assign(M.index || {}, { clientId: r.clientId }); M.tokenClient = null; M.tok = null;
+      toast(r.clientId ? 'บันทึก Client ID แล้ว — ลองกดเล่นเพลงได้เลย' : 'ล้าง Client ID แล้ว', 'success');
+      if (r.clientId) loadGis().catch(() => {});
+      renderPage();
+    }).withFailureHandler(handleErr).setMusicClientId(v.trim(), S.token);
+  }
+
+  function renderPage() {
+    const root = document.getElementById('music-root');
+    const list = albums();
+    const total = list.reduce((s, a) => s + (a.tracks || 0), 0);
+    root.innerHTML = header() + (clientId() ? '' : setupCard()) + (list.length
+      ? `<div style="font-size:12px;color:var(--subtext);margin-bottom:14px">${fmt(list.length)} อัลบั้ม · ${fmt(total)} เพลง</div>
+         <div class="mus-grid">${list.map(a => `
+          <div class="mus-al" onclick="Music.playAlbum('${esc(a.id)}')">
+            <div class="im">${a.image ? `<img src="${esc(a.image)}" loading="lazy" alt="">` : '🎵'}<div class="pl">▶</div></div>
+            <div class="t">${esc(a.album || a.id)}</div><div class="a">${esc(a.artist || '')} · ${a.tracks} เพลง</div>
+          </div>`).join('')}</div>`
+      : `<div style="padding:40px 20px;text-align:center;color:var(--subtext);line-height:1.9">
+          ยังไม่มีไฟล์เพลงในคลัง<br>
+          วิธีเพิ่ม: เปิดรายละเอียดแผ่น → <b>📁 สร้างโฟลเดอร์เพลง</b> → ลากไฟล์ใส่ใน Drive<br>
+          หรือสร้างโฟลเดอร์เองใน "Vee Discography Music" โดยตั้งชื่อขึ้นต้นด้วยรหัสแผ่น เช่น <b>VN00012 - ศิลปิน - อัลบั้ม</b> แล้วกด 🔄 สแกนคลังเพลง</div>`);
+  }
+
+  function playAlbum(id) {
+    unlock(); primeAuth();
+    const a = M.index && M.index.records[id];
+    run().withSuccessHandler(res => {
+      const tracks = (res && res.tracks) || [];
+      if (!tracks.length) { toast('อัลบั้มนี้ยังไม่มีไฟล์เพลง', 'error'); return; }
+      playQueue(tracks.map((t, i) => Object.assign({}, t, { i: i, recordId: id, artist: a && a.artist, album: a && a.album, image: a && a.image })), 0);
+    }).withFailureHandler(handleErr).getTracks(id, S.token);
+  }
+
+  function shuffle() {
+    const list = albums();
+    if (!list.length) { toast('ยังไม่มีอัลบั้มในคลังเพลง', 'error'); return; }
+    playAlbum(list[Math.floor(Math.random() * list.length)].id);
+  }
+
+  function scan() {
+    const btn = document.getElementById('mus-scan-btn');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังสแกน…'; }
+    run().withSuccessHandler(r => {
+      toast(`พบ ${r.withTracks} อัลบั้ม · ${r.tracks} เพลง · ${fmt(r.sizeMB)} MB`, 'success');
+      if (r.unmatched && r.unmatched.length) setTimeout(() => alert('โฟลเดอร์ที่ชื่อไม่ขึ้นต้นด้วยรหัสแผ่น (ระบบจับคู่ไม่ได้):\n\n' + r.unmatched.join('\n') + '\n\nเปลี่ยนชื่อให้ขึ้นต้นด้วยรหัส เช่น VN00012 - ...'), 300);
+      loadPage();
+    }).withFailureHandler(err => { if (btn) { btn.disabled = false; btn.textContent = '🔄 สแกนคลังเพลง'; } handleErr(err); })
+      .scanMusicLibrary(S.token);
+  }
+
+  function setQuality(v) { try { localStorage.setItem(Q_KEY, v); } catch (e) {} toast(v === 'lossless' ? 'เล่นไฟล์ FLAC ก่อน (ใช้เน็ตมากขึ้น)' : 'เล่น MP3/M4A ก่อน (ประหยัดเน็ต)', 'info'); }
+
+  function onLogin() {
+    const nav = document.getElementById('nav-music');
+    if (nav) nav.style.display = isAdmin() ? '' : 'none';
+    if (isAdmin()) loadIndex(ix => { if (ix && ix.clientId) loadGis().catch(() => {}); });
+  }
+
+  window.Music = { onLogin, loadPage, renderInDetail, playDetail, playAlbum, createFolder, scan, shuffle, setQuality, saveClientId, signOutGoogle,
+    has, refreshBadges, next, prev, toggle, stop, openCurrent, _rec: null };
+})();

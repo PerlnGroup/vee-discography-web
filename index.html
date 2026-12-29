@@ -367,6 +367,7 @@ tr:hover td { background: rgba(255,255,255,.02); }
 .form-label { font-size: 12px; color: var(--subtext); font-weight: 600; }
 .form-label .req { color: var(--accent); }
 
+body.mp-on #toast-container { bottom: 100px; }
 #toast-container { position: fixed; bottom: 24px; right: 24px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; }
 .toast { padding: 12px 18px; border-radius: 8px; font-size: 13px; font-weight: 500; box-shadow: var(--shadow); min-width: 240px; animation: slideIn .2s ease; display: flex; align-items: center; gap: 8px; }
 @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } }
@@ -516,6 +517,7 @@ tr:hover td { background: rgba(255,255,255,.02); }
 <script src="crate.js?v=1"></script>
 <script src="quick-login.js?v=1"></script>
 <script src="wishlist.js?v=1"></script>
+<script src="music.js?v=1"></script>
 <script defer src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 </head>
@@ -588,6 +590,7 @@ tr:hover td { background: rgba(255,255,255,.02); }
       <button class="nav-item"        onclick="S.catPage=1;navigate('catalog')"  ><span class="icon">📀</span> Catalog</button>
       <button class="nav-item"        onclick="navigate('crate')"    ><span class="icon">🗃️</span> Crate Digging</button>
       <button class="nav-item"        onclick="navigate('wishlist')" ><span class="icon">🎯</span> Wishlist</button>
+      <button class="nav-item" id="nav-music" style="display:none" onclick="navigate('music')"><span class="icon">🎧</span> คลังเพลง</button>
       <button class="nav-item"        onclick="navigate('add')"      ><span class="icon">➕</span> เพิ่มแผ่น</button>
       <button class="nav-item"        onclick="navigate('security')" ><span class="icon">🔐</span> เข้าสู่ระบบด่วน</button>
       <div class="nav-label" style="margin-top:8px">Admin</div>
@@ -712,6 +715,9 @@ tr:hover td { background: rgba(255,255,255,.02); }
 
     <!-- ══════ WISHLIST ══════ -->
     <div id="page-wishlist" class="page" style="display:none"><div id="wishlist-root"></div></div>
+
+    <!-- ══════ MUSIC LIBRARY ══════ -->
+    <div id="page-music" class="page" style="display:none"><div id="music-root"></div></div>
 
     <!-- ══════ ADD / EDIT ══════ -->
     <div id="page-add" class="page" style="display:none">
@@ -986,6 +992,7 @@ function _makeRunnerInstance() {
     'registerDevice','deviceLogin','listDevices','revokeDevice','forgetThisDevice',
     'getArtistAlbums','setAlbumOrder','getArtists','setArtistImage',
     'getWishlist','addWishlist','updateWishlist','deleteWishlist','checkWishlistNow','setWishlistSettings',
+    'getMusicIndex','scanMusicLibrary','createMusicFolder','getTracks','setMusicClientId',
   ];
   actions.forEach(action => {
     inst[action] = function(...params) {
@@ -1095,6 +1102,7 @@ function onLoggedIn(user) {
     document.querySelectorAll('.admin-only').forEach(el => el.style.display = 'none');
   }
 
+  if (window.Music) Music.onLogin();
   loadGenreOptions();
   setView(S.catView || 'grid', true);   // คืนค่ามุมมอง Catalog ที่เลือกไว้ล่าสุด
   navigate('dashboard');
@@ -1168,6 +1176,7 @@ function navigate(page) {
   if (page === 'catalog')   loadCatalog(S.catPage || 1);
   if (page === 'crate')     loadCrate();
   if (page === 'wishlist' && window.Wishlist) Wishlist.load();
+  if (page === 'music' && window.Music) Music.loadPage();
   if (page === 'security' && window.QuickLogin) QuickLogin.renderSecurityPage();
   if (page === 'users')     loadUsers();
   if (page === 'settings')  loadSettings();
@@ -1641,7 +1650,7 @@ function recordCardHtml(r) {
     ? `<div class="record-card-img"><img src="${esc(r.image)}" alt="${esc(r.album||'')}" loading="lazy" onerror="this.parentElement.innerHTML='🎵'"></div>`
     : `<div class="record-card-img">🎵</div>`;
   const pressNum = r.pressNum != null && r.pressNum !== '' ? String(r.pressNum) : '';
-  return `<div class="record-card" onclick="viewRecord('${esc(r.id)}')">
+  return `<div class="record-card" data-id="${esc(r.id)}" onclick="viewRecord('${esc(r.id)}')">
     ${imgHtml}
     <div class="record-card-body">
       <div class="record-card-artist">${esc(r.artist||'')}</div>
@@ -1649,6 +1658,7 @@ function recordCardHtml(r) {
       <div class="record-card-meta">
         ${condBadge(r.condition)}
         <span class="record-card-price">${r.price ? '฿'+fmtM(r.price) : ''}</span>
+        ${window.Music && Music.has(r.id) ? '<span class="mus-badge" title="มีไฟล์เพลง">🎧</span>' : ''}
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
         ${typeBadge(r.type)}
@@ -1724,6 +1734,7 @@ function viewRecord(id) {
     const ordBtn = document.getElementById('view-order-btn');
     ordBtn.style.display = S.user?.role==='Admin' && r.artist ? '' : 'none';
     ordBtn.onclick = () => { closeModal('view-modal'); openAlbumOrder(r.artist); };
+    if (window.Music) Music.renderInDetail(r);
     openModal('view-modal');
   }).withFailureHandler(handleErr).getRecordById(id, S.token);
 }
