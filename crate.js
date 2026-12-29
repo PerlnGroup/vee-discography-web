@@ -1,6 +1,6 @@
 /* ═══════════════════════════════════════════════════════════════
  *  VEE DISCOGRAPHY — Crate Digging (คุ้ยลังแผ่นเสียง)
- *  ใช้:  Crate.mount(element, records, { onDetails(id), title, canPlay(id), onPlay(id), onPick(id) })
+ *  ใช้:  Crate.mount(element, records, { onDetails(id), title, canPlay(id), renderTracks(id, el, autoplay) })
  *        Crate.setRecords(records)
  *  records: [{ id, type, artist, album, year, image, condition, price, genre, category }]
  * ═══════════════════════════════════════════════════════════════ */
@@ -16,6 +16,7 @@
   let all = [], list = [], cur = 0, filter = '', opts = {};
   const pool = new Map();          // index → element
   let wheelAcc = 0, drag = null, shuffleTimer = null, rafPending = false;
+  let tracksOpen = false;   // แผงรายชื่อเพลงด้านขวาเปิดอยู่ (คงไว้ตอนกดก่อนหน้า/ถัดไป)
 
   // ── utils ──────────────────────────────────────────────────────
   const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -234,6 +235,7 @@
     pullEl.innerHTML = `
       <button class="pull-close" aria-label="ปิด">✕</button>
       <div class="pull-box">
+       <div class="pull-left">
         <div class="pull-media">
           <div class="pull-disc"><div class="disc ${isCD ? 'cd' : 'vinyl'}">
             <div class="disc-label" ${!isCD && r.image ? `style="background-image:url('${esc(r.image)}')"` : ''}></div>
@@ -254,23 +256,48 @@
             <button class="btn btn-ghost btn-sm" data-act="p-next">ถัดไป ›</button>
           </div>
         </div>
+       </div>
+       <div class="pull-tracks" hidden></div>
       </div>`;
     pullEl.querySelector('.pull-close').onclick = closePull;
     pullEl.querySelector('[data-act="p-prev"]').onclick = () => { go(cur - 1); openPull(); };
     pullEl.querySelector('[data-act="p-next"]').onclick = () => { go(cur + 1); openPull(); };
     pullEl.querySelector('[data-act="p-detail"]').onclick = () => { const id = r.id; closePull(); if (opts.onDetails) opts.onDetails(id); };
     if (playable) {
-      // เปิดเพลงโดยไม่ปิดหน้าดึงแผ่น — แผ่นหมุนต่อ ฟังไปดูปกไป
-      pullEl.querySelector('[data-act="p-play"]').onclick = () => { opts.onPlay && opts.onPlay(r.id); const d = pullEl.querySelector('.pull-disc'); d && d.classList.add('spinning'); };
-      pullEl.querySelector('[data-act="p-pick"]').onclick = () => { opts.onPick && opts.onPick(r.id); };
+      // ฟังเพลง / เลือกเพลง → รายชื่อเพลงเลื่อนออกมาทางขวา ปกขยับไปซ้าย (ไม่เด้งหน้าต่างใหม่)
+      pullEl.querySelector('[data-act="p-play"]').onclick = () => {
+        showTracks(r.id, true);
+        const d = pullEl.querySelector('.pull-disc'); d && d.classList.add('spinning');
+      };
+      pullEl.querySelector('[data-act="p-pick"]').onclick = () => { if (tracksOpen) hideTracks(); else showTracks(r.id, false); };
     }
     pullEl.classList.add('open');
+    if (tracksOpen) { if (playable) showTracks(r.id, false, true); else setTracksLayout(false); }
     const disc = pullEl.querySelector('.pull-disc');
     setTimeout(() => disc && disc.classList.add('spinning'), 900);
     document.addEventListener('keydown', pullKey);
   }
+  function setTracksLayout(on) {
+    const box = pullEl.querySelector('.pull-box'), panel = pullEl.querySelector('.pull-tracks');
+    if (box) box.classList.toggle('with-tracks', on);
+    pullEl.classList.toggle('with-tracks', on);
+    if (panel) panel.hidden = !on;
+    const pick = pullEl.querySelector('[data-act="p-pick"]');
+    if (pick) pick.textContent = on ? '✕ ซ่อนรายชื่อ' : '☰ เลือกเพลง';
+  }
+  function showTracks(id, autoplay, noAnim) {
+    const panel = pullEl.querySelector('.pull-tracks');
+    if (!panel || !opts.renderTracks) return;
+    tracksOpen = true;
+    if (noAnim) panel.style.animation = 'none';
+    setTracksLayout(true);
+    opts.renderTracks(id, panel, autoplay);
+  }
+  function hideTracks() { tracksOpen = false; setTracksLayout(false); }
+
   function closePull() {
-    pullEl.classList.remove('open'); pullEl.innerHTML = '';
+    tracksOpen = false;
+    pullEl.classList.remove('open', 'with-tracks'); pullEl.innerHTML = '';
     document.removeEventListener('keydown', pullKey);
     stage && stage.focus({ preventScroll: true });
   }

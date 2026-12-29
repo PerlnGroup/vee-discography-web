@@ -168,6 +168,29 @@
   background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.15); color: #fff; font-size: 18px;
 }
 
+/* ══ แผงรายชื่อเพลง (ฟังเพลงจาก Crate) ══ */
+.pull-left { display: flex; flex-direction: column; align-items: center; gap: 18px; width: 100%; }
+.pull-box.with-tracks { max-width: 1080px; flex-direction: row; align-items: center; justify-content: center; gap: 28px; }
+.pull-box.with-tracks .pull-left { width: auto; flex: 0 1 520px; min-width: 0; }
+.pull-tracks {
+  width: 390px; max-width: 100%; max-height: min(74vh, 640px); display: flex; flex-direction: column; flex-shrink: 0;
+  background: rgba(26,26,46,.94); border: 1px solid var(--border); border-radius: 14px; padding: 14px;
+  box-shadow: 0 20px 50px rgba(0,0,0,.5); animation: tracksIn .35s cubic-bezier(.2,.8,.25,1);
+}
+.pull-tracks[hidden] { display: none; }
+.pull-tracks .mus-tracks { max-height: none; flex: 1; overflow-y: auto; }
+.pull-tracks .mus-head { margin-bottom: 10px; }
+@keyframes tracksIn { from { opacity: 0; transform: translateX(40px); } }
+@media (max-width: 900px) {
+  .crate-pull.with-tracks { align-items: flex-start; overflow-y: auto; }
+  .pull-box.with-tracks { flex-direction: column; gap: 16px; padding-bottom: 100px; }
+  .pull-box.with-tracks .pull-left { flex: none; width: 100%; }
+  .pull-box.with-tracks .pull-media { width: min(46vw, 220px); height: min(46vw, 220px); margin-right: min(18vw, 85px); }
+  .pull-box.with-tracks .p-album { font-size: 18px; }
+  .pull-tracks { width: 100%; max-height: none; animation-name: tracksUp; }
+  @keyframes tracksUp { from { opacity: 0; transform: translateY(30px); } }
+}
+
 @media (max-width: 768px) {
   .crate-stage { height: calc(100vh - 210px); min-height: 380px; --cw: min(58vw, 260px); }
   .crate-letter { font-size: 40px; }

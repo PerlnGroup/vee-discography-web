@@ -376,6 +376,37 @@
       .getTracks(id, S.token);
   }
 
+  /** แผงรายชื่อเพลงในหน้า Crate Digging (แสดงในกล่องที่ Crate ส่งมา) */
+  M.tcache = {};
+  function renderTrackPanel(id, el, autoplay) {
+    mount();
+    if (autoplay) { unlock(); primeAuth(); }      // ต้องเรียกตอนแตะ ก่อน await
+    const a = (M.index && M.index.records[id]) || {};
+    const draw = q => {
+      if (!el.isConnected) return;
+      M.lists.crate = q;
+      el.innerHTML = q.length
+        ? `<div class="mus-head"><b>🎧 ${q.length} เพลง</b>
+             <div style="display:flex;gap:6px">
+               <button class="btn btn-primary btn-sm" onclick="Music.playList('crate',0)">▶️ เล่นทั้งหมด</button>
+               <button class="btn btn-ghost btn-sm" onclick="Music.shuffleList('crate')" title="สุ่มลำดับเพลง">🔀</button>
+             </div></div>
+           <div class="mus-tracks">${rowsHtml(q, 'crate')}</div>`
+        : '<div style="padding:20px;text-align:center;color:var(--subtext)">แผ่นนี้ยังไม่มีไฟล์เพลง</div>';
+      markPlaying();
+      const on = el.querySelector('.mus-tr.on'); if (on) on.scrollIntoView({ block: 'nearest' });
+      if (autoplay && q.length) { const t = cur(); if (!(t && t.recordId === id)) playQueue(q.slice(), 0); }
+    };
+    if (M.tcache[id]) { draw(M.tcache[id]); return; }
+    el.innerHTML = '<div style="padding:30px;text-align:center"><div class="spinner spinner-dark"></div></div>';
+    run().withSuccessHandler(res => {
+      const q = ((res && res.tracks) || []).map((t, i) => Object.assign({}, t, { i: i, recordId: id, artist: a.artist, album: a.album, image: a.image }));
+      M.tcache[id] = q;
+      draw(q);
+    }).withFailureHandler(err => { if (el.isConnected) el.innerHTML = `<div style="color:var(--accent);padding:14px">❌ ${esc((err && err.message) || 'โหลดไม่ได้')}</div>`; })
+      .getTracks(id, S.token);
+  }
+
   /** คิวที่กำลังเล่น */
   function openQueue() {
     mount();
@@ -568,6 +599,7 @@
     const btn = document.getElementById('mus-scan-btn');
     if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังสแกน…'; }
     run().withSuccessHandler(r => {
+      M.tcache = {};
       toast(`พบ ${r.withTracks} อัลบั้ม · ${r.tracks} เพลง · ${fmt(r.sizeMB)} MB`, 'success');
       if (r.unmatched && r.unmatched.length) setTimeout(() => alert('โฟลเดอร์ที่ชื่อไม่ขึ้นต้นด้วยรหัสแผ่น (ระบบจับคู่ไม่ได้):\n\n' + r.unmatched.join('\n') + '\n\nเปลี่ยนชื่อให้ขึ้นต้นด้วยรหัส เช่น VN00012 - ...'), 300);
       loadPage();
@@ -601,6 +633,6 @@
     if (isAdmin()) loadIndex(ix => { if (ix && ix.clientId) loadGis().catch(() => {}); });
   }
 
-  window.Music = { onLogin, loadPage, renderInDetail, playDetail, playAlbum, createFolder, scan, shuffle, setQuality, saveClientId, signOutGoogle, setRoot, openAlbum, openQueue, playList, shuffleList,
+  window.Music = { onLogin, loadPage, renderInDetail, playDetail, playAlbum, createFolder, scan, shuffle, setQuality, saveClientId, signOutGoogle, setRoot, openAlbum, openQueue, playList, shuffleList, renderTrackPanel,
     has, refreshBadges, next, prev, toggle, stop, openCurrent, _rec: null };
 })();
