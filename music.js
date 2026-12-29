@@ -119,14 +119,32 @@
   const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
   const clientId = () => (M.index && M.index.clientId) || '';
 
+  // index.html มี const google (ตัวเรียก Apps Script) ชื่อซ้ำกับ Google Identity Services
+  // → หา oauth2 จากทั้ง window.google และตัวแปร google แล้วรอจนพร้อมจริง
+  function gis() {
+    const w = window.google;
+    if (w && w.accounts && w.accounts.oauth2) return w.accounts.oauth2;
+    try { if (typeof google !== 'undefined' && google.accounts && google.accounts.oauth2) return google.accounts.oauth2; } catch (e) {}
+    return null;
+  }
+
   function loadGis() {
-    if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
+    if (gis()) return Promise.resolve(gis());
     if (M.gisLoading) return M.gisLoading;
     M.gisLoading = new Promise((res, rej) => {
-      const sc = document.createElement('script');
-      sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true;
-      sc.onload = () => res(); sc.onerror = () => { M.gisLoading = null; rej(new Error('โหลดระบบ Sign in with Google ไม่ได้')); };
-      document.head.appendChild(sc);
+      let tries = 0;
+      const wait = () => {
+        if (gis()) return res(gis());
+        if (++tries > 100) { M.gisLoading = null; return rej(new Error('ระบบ Sign in with Google โหลดไม่เสร็จ — ลองใหม่อีกครั้ง')); }
+        setTimeout(wait, 100);
+      };
+      if (!document.querySelector('script[src*="accounts.google.com/gsi/client"]')) {
+        const sc = document.createElement('script');
+        sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true;
+        sc.onerror = () => { M.gisLoading = null; sc.remove(); rej(new Error('โหลดระบบ Sign in with Google ไม่ได้ (เช็กอินเทอร์เน็ต)')); };
+        document.head.appendChild(sc);
+      }
+      wait();
     });
     return M.gisLoading;
   }
@@ -138,8 +156,9 @@
 
   function tokenClient() {
     if (M.tokenClient) return M.tokenClient;
-    if (!(window.google && google.accounts && google.accounts.oauth2) || !clientId()) return null;
-    M.tokenClient = google.accounts.oauth2.initTokenClient({
+    const o2 = gis();
+    if (!o2 || !clientId()) return null;
+    M.tokenClient = o2.initTokenClient({
       client_id: clientId(), scope: SCOPE, prompt: '',
       login_hint: (S.user && S.user.email) || undefined,
       callback: r => {
@@ -170,12 +189,12 @@
     return loadGis().then(() => new Promise((res, rej) => {
       const first = !M.authWait.length;
       M.authWait.push({ res, rej });
-      if (first) { const tc = tokenClient(); if (tc) tc.requestAccessToken(); else settleAuth(new Error('ระบบ Google ยังไม่พร้อม')); }
+      if (first) { const tc = tokenClient(); if (tc) tc.requestAccessToken(); else settleAuth(new Error('ระบบ Google ยังไม่พร้อม — แตะ ▶️ อีกครั้ง')); }
     }));
   }
 
   function signOutGoogle() {
-    if (M.tok && window.google && google.accounts && google.accounts.oauth2) google.accounts.oauth2.revoke(M.tok, () => {});
+    if (M.tok && gis()) gis().revoke(M.tok, () => {});
     M.tok = null; M.tokExp = 0;
     toast('ยกเลิกสิทธิ์อ่าน Drive แล้ว — ครั้งหน้าจะถามใหม่', 'info');
   }
