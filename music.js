@@ -446,7 +446,7 @@
     mount();
     const body = document.getElementById('view-modal-body');
     let sec = document.getElementById('mus-sec');
-    if (!sec) { sec = document.createElement('div'); sec.id = 'mus-sec'; sec.className = 'mus-sec'; body.insertBefore(sec, body.children[1] || null); }
+    if (!sec) { sec = document.createElement('div'); sec.id = 'mus-sec'; sec.className = 'mus-sec'; const g = body.querySelector('.view-grid'); if (g) g.after(sec); else body.appendChild(sec); }
     sec.dataset.rec = r.id;
     sec.innerHTML = `<div class="mus-head"><b>🎧 เพลง</b><span style="font-size:12px;color:var(--subtext)">กำลังตรวจ…</span></div>`;
     run().withSuccessHandler(res => {

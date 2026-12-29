@@ -359,6 +359,9 @@ tr:hover td { background: rgba(255,255,255,.02); }
 .modal-close { background: none; border: none; color: var(--subtext); font-size: 20px; line-height: 1; padding: 4px 8px; }
 .modal-close:hover { color: var(--text); }
 .modal-body   { padding: 20px; }
+.view-hero { position: sticky; z-index: 1; background: var(--surface); margin: -20px -20px 16px; padding: 16px 20px;
+  display: flex; justify-content: center; border-bottom: 1px solid var(--border); }
+.view-hero img { width: min(170px, 24vh); height: min(170px, 24vh); object-fit: cover; border-radius: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.45); }
 .modal-footer { padding: 14px 20px; border-top: 1px solid var(--border); display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
 
 .form-grid  { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
@@ -517,7 +520,7 @@ body.mp-on #toast-container { bottom: 100px; }
 <script src="crate.js?v=3"></script>
 <script src="quick-login.js?v=1"></script>
 <script src="wishlist.js?v=1"></script>
-<script src="music.js?v=8"></script>
+<script src="music.js?v=9"></script>
 <script defer src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 </head>
@@ -1718,7 +1721,8 @@ function viewRecord(id) {
     if (!r) { toast('ไม่พบข้อมูล','error'); return; }
     document.getElementById('view-modal-title').textContent = `${r.artist} — ${r.album}`;
     document.getElementById('view-modal-body').innerHTML = `
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      ${r.image?`<div class="view-hero"><img src="${esc(r.image)}" alt="" onerror="this.parentElement.remove()"></div>`:''}
+      <div class="view-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
         ${vr('ประเภท',typeBadge(r.type))} ${vr('สภาพ',condBadge(r.condition))}
         ${vr('ศิลปิน',r.artist)} ${vr('อัลบั้ม',r.album)}
         ${vr('ปีที่ออก',r.year)} ${vr('แนวเพลง',r.genre)}
@@ -1728,7 +1732,6 @@ function viewRecord(id) {
         ${vr('รหัส',esc(r.id))} ${vr('หมวดเพลง',esc(r.category))}
       </div>
       ${r.note?`<div style="margin-top:12px;padding:12px;background:var(--surface2);border-radius:6px;font-size:13px;color:var(--subtext)">${esc(r.note)}</div>`:''}
-      ${r.image?`<img src="${esc(r.image)}" style="margin-top:12px;max-width:100%;border-radius:8px;max-height:200px;object-fit:contain">`:''}
     `;
     document.getElementById('view-edit-btn').onclick = () => { closeModal('view-modal'); editRecord(r); };
     document.getElementById('view-copy-btn').onclick = () => copyRecordText(r);
@@ -1740,6 +1743,10 @@ function viewRecord(id) {
     ordBtn.onclick = () => { closeModal('view-modal'); openAlbumOrder(r.artist); };
     if (window.Music) Music.renderInDetail(r);
     openModal('view-modal');
+    // ปกติดอยู่ใต้หัวหน้าต่าง (ชื่อแผ่น) เวลาเลื่อนลง
+    const vm = document.querySelector('#view-modal .modal'), hero = vm && vm.querySelector('.view-hero');
+    if (vm) vm.scrollTop = 0;
+    if (hero) hero.style.top = (vm.querySelector('.modal-header').offsetHeight - 1) + 'px';
   }).withFailureHandler(handleErr).getRecordById(id, S.token);
 }
 
