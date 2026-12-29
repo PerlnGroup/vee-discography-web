@@ -47,12 +47,18 @@
   .mus-no{width:22px;text-align:right;color:var(--subtext);font-size:11px;flex-shrink:0}
   .mus-fmt{font-size:10px;color:var(--subtext);text-transform:uppercase;flex-shrink:0}
   .mus-badge{font-size:12px}
+  .mus-tracks.tall{max-height:min(60vh,520px)}
+  .mus-ahead{display:flex;gap:14px;align-items:center;margin-bottom:12px}
+  .mus-ahead .im{width:84px;height:84px;border-radius:8px;overflow:hidden;background:var(--surface2);flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:32px}
+  .mus-ahead .im img{width:100%;height:100%;object-fit:cover}
+  .mus-tr .pi{width:16px;flex-shrink:0;text-align:center;font-size:11px}
   .mus-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
   .mus-al{cursor:pointer}
   .mus-al .im{aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:36px;position:relative}
   .mus-al .im img{width:100%;height:100%;object-fit:cover}
   .mus-al .pl{position:absolute;right:8px;bottom:8px;width:38px;height:38px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-size:16px;opacity:0;transition:.15s}
   .mus-al:hover .pl{opacity:1}
+  @media (hover:none){.mus-al .pl{opacity:.92}}
   .mus-al .t{font-weight:700;font-size:13px;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .mus-al .a{font-size:11px;color:var(--subtext);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   @media (max-width:768px){.mp-hide-sm{display:none}}`;
@@ -70,11 +76,19 @@
         <button class="mp-btn mp-hide-sm" onclick="Music.prev()" title="ก่อนหน้า">⏮</button>
         <button class="mp-btn big" id="mp-play" onclick="Music.toggle()" title="เล่น/หยุด">▶️</button>
         <button class="mp-btn" onclick="Music.next()" title="ถัดไป">⏭</button>
+        <button class="mp-btn" onclick="Music.openQueue()" title="รายการเพลง / เลือกเพลง" style="font-size:18px">☰</button>
         <button class="mp-btn mp-hide-sm" onclick="Music.openCurrent()" title="ดูรายละเอียดแผ่น">💿</button>
         <button class="mp-btn" onclick="Music.stop()" title="ปิดเครื่องเล่น" style="font-size:15px">✕</button>
       </div>
       <div class="mp-prog"><span id="mp-cur">0:00</span><input type="range" id="mp-seek" min="0" max="1000" value="0"><span id="mp-dur">0:00</span></div>`;
     document.body.appendChild(bar);
+    const md = document.createElement('div');
+    md.className = 'modal-backdrop'; md.id = 'mus-modal';
+    md.innerHTML = `<div class="modal" style="max-width:560px">
+      <div class="modal-header"><span id="mus-modal-title">🎧</span><button class="modal-close" onclick="closeModal('mus-modal')">✕</button></div>
+      <div class="modal-body" id="mus-modal-body"></div></div>`;
+    md.addEventListener('click', e => { if (e.target === md) md.classList.remove('open'); });
+    document.body.appendChild(md);
     audio = new Audio();
     audio.preload = 'auto';
     audio.addEventListener('timeupdate', onTime);
@@ -298,8 +312,80 @@
   function markPlaying() {
     const t = cur();
     document.querySelectorAll('.mus-tr').forEach(el => {
-      el.classList.toggle('on', !!t && el.dataset.rec === t.recordId && Number(el.dataset.i) === t.i);
+      const on = el.dataset.q != null ? (M.idx >= 0 && Number(el.dataset.q) === M.idx)
+        : (!!t && el.dataset.rec === t.recordId && Number(el.dataset.i) === t.i);
+      el.classList.toggle('on', on);
     });
+  }
+
+  // ── รายชื่อเพลง (ใช้ร่วมกัน: หน้ารายละเอียด / หน้าต่างอัลบั้ม / คิว) ──────
+  M.lists = {};
+  function rowsHtml(q, key) {
+    let lastDisc = null;
+    return q.map((t, i) => {
+      const f = pickFile(t);
+      const discHead = t.disc && t.disc !== lastDisc ? `<div style="font-size:11px;color:var(--subtext);margin:6px 10px 2px">${esc(t.disc)}</div>` : '';
+      lastDisc = t.disc;
+      const data = key === 'queue' ? `data-q="${i}"` : `data-rec="${esc(t.recordId)}" data-i="${t.i}"`;
+      return discHead + `<div class="mus-tr" ${data} onclick="Music.playList('${key}',${i})">
+        <span class="mus-no">${t.no != null ? t.no : i + 1}</span>
+        <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.title)}${key === 'queue' && t.album ? `<span style="color:var(--subtext);font-size:11px"> · ${esc(t.album)}</span>` : ''}</span>
+        <span class="mus-fmt">${f ? esc(f.ext) + ' · ' + mb(f.size) : ''}</span></div>`;
+    }).join('');
+  }
+
+  /** แตะเพลงในรายการ → เล่นเพลงนั้น (ต่อด้วยเพลงถัดไปในรายการเดียวกัน) */
+  function playList(key, i) {
+    if (key === 'queue') { unlock(); primeAuth(); loadIdx(i); return; }
+    const q = M.lists[key];
+    if (q && q.length) playQueue(q.slice(), i);
+  }
+
+  function shuffleList(key) {
+    const q = (M.lists[key] || []).slice();
+    for (let i = q.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [q[i], q[j]] = [q[j], q[i]]; }
+    if (q.length) playQueue(q, 0);
+  }
+
+  /** หน้าต่างอัลบั้ม: รายชื่อเพลงให้เลือก */
+  function openAlbum(id) {
+    mount();
+    const a = (M.index && M.index.records[id]) || {};
+    document.getElementById('mus-modal-title').textContent = a.album || id;
+    const body = document.getElementById('mus-modal-body');
+    body.innerHTML = '<div style="padding:30px;text-align:center"><div class="spinner spinner-dark"></div></div>';
+    openModal('mus-modal');
+    run().withSuccessHandler(res => {
+      const tracks = (res && res.tracks) || [];
+      const q = tracks.map((t, i) => Object.assign({}, t, { i: i, recordId: id, artist: a.artist, album: a.album, image: a.image }));
+      M.lists.album = q;
+      body.innerHTML = `<div class="mus-ahead">
+          <div class="im">${a.image ? `<img src="${esc(a.image)}" alt="">` : '🎵'}</div>
+          <div style="flex:1;min-width:0"><div style="font-weight:700;font-size:16px">${esc(a.album || id)}</div>
+            <div style="color:var(--subtext);font-size:13px">${esc(a.artist || '')} · ${q.length} เพลง</div>
+            <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
+              <button class="btn btn-primary btn-sm" onclick="Music.playList('album',0)">▶️ เล่นทั้งอัลบั้ม</button>
+              <button class="btn btn-ghost btn-sm" onclick="Music.shuffleList('album')">🔀 สุ่มเพลง</button>
+              <button class="btn btn-ghost btn-sm" onclick="closeModal('mus-modal');viewRecord('${esc(id)}')">💿 ดูแผ่น</button>
+            </div></div></div>` +
+        (q.length ? `<div class="mus-tracks tall">${rowsHtml(q, 'album')}</div>`
+                  : '<div style="padding:20px;text-align:center;color:var(--subtext)">อัลบั้มนี้ยังไม่มีไฟล์เพลง</div>');
+      markPlaying();
+    }).withFailureHandler(err => { body.innerHTML = `<div style="color:var(--accent);padding:20px">❌ ${esc((err && err.message) || 'โหลดไม่ได้')}</div>`; })
+      .getTracks(id, S.token);
+  }
+
+  /** คิวที่กำลังเล่น */
+  function openQueue() {
+    mount();
+    document.getElementById('mus-modal-title').textContent = '🎶 กำลังเล่น';
+    const body = document.getElementById('mus-modal-body');
+    body.innerHTML = M.queue.length
+      ? `<div style="font-size:12px;color:var(--subtext);margin-bottom:8px">แตะเพลงเพื่อข้ามไปเล่น</div><div class="mus-tracks tall">${rowsHtml(M.queue, 'queue')}</div>`
+      : '<div style="padding:20px;text-align:center;color:var(--subtext)">ยังไม่มีเพลงในคิว</div>';
+    openModal('mus-modal');
+    markPlaying();
+    const on = body.querySelector('.mus-tr.on'); if (on) on.scrollIntoView({ block: 'center' });
   }
 
   function openCurrent() { const t = cur(); if (t && typeof viewRecord === 'function') viewRecord(t.recordId); }
@@ -356,19 +442,12 @@
         return;
       }
       const q = tracks.map((t, i) => Object.assign({}, t, { i: i, recordId: r.id, artist: r.artist, album: r.album, image: r.image }));
-      M._detailQueue = q;
-      let lastDisc = null;
-      const rows = q.map((t, i) => {
-        const f = pickFile(t);
-        const discHead = t.disc && t.disc !== lastDisc ? `<div style="font-size:11px;color:var(--subtext);margin:6px 10px 2px">${esc(t.disc)}</div>` : '';
-        lastDisc = t.disc;
-        return discHead + `<div class="mus-tr" data-rec="${esc(r.id)}" data-i="${i}" onclick="Music.playDetail(${i})">
-          <span class="mus-no">${t.no != null ? t.no : i + 1}</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.title)}</span>
-          <span class="mus-fmt">${esc(f.ext)} · ${mb(f.size)}</span></div>`;
-      }).join('');
+      M.lists.detail = q;
+      const rows = rowsHtml(q, 'detail');
       sec.innerHTML = `<div class="mus-head"><b>🎧 เพลง (${q.length})</b>
           <div style="display:flex;gap:6px">
-            <button class="btn btn-primary btn-sm" onclick="Music.playDetail(0)">▶️ เล่นทั้งแผ่น</button>
+            <button class="btn btn-primary btn-sm" onclick="Music.playList('detail',0)">▶️ เล่นทั้งแผ่น</button>
+            <button class="btn btn-ghost btn-sm" onclick="Music.shuffleList('detail')" title="สุ่มลำดับเพลง">🔀</button>
             <a class="btn btn-ghost btn-sm" href="${esc(res.folderUrl)}" target="_blank" rel="noopener" title="เปิดโฟลเดอร์ใน Drive">📁</a>
           </div></div><div class="mus-tracks">${rows}</div>`;
       markPlaying();
@@ -377,7 +456,7 @@
     }).getTracks(r.id, S.token);
   }
 
-  function playDetail(i) { if (M._detailQueue) playQueue(M._detailQueue.slice(), i); }
+  function playDetail(i) { playList('detail', i); }
 
   function createFolder(id, btn) {
     const w = window.open('about:blank', '_blank');   // เปิดแท็บไว้ก่อน (มือถือบล็อก popup หลัง await)
@@ -456,8 +535,8 @@
     root.innerHTML = header() + (clientId() ? '' : setupCard()) + (list.length
       ? `<div style="font-size:12px;color:var(--subtext);margin-bottom:14px">${fmt(list.length)} อัลบั้ม · ${fmt(total)} เพลง${rootNote()}</div>
          <div class="mus-grid">${list.map(a => `
-          <div class="mus-al" onclick="Music.playAlbum('${esc(a.id)}')">
-            <div class="im">${a.image ? `<img src="${esc(a.image)}" loading="lazy" alt="">` : '🎵'}<div class="pl">▶</div></div>
+          <div class="mus-al" onclick="Music.openAlbum('${esc(a.id)}')">
+            <div class="im">${a.image ? `<img src="${esc(a.image)}" loading="lazy" alt="">` : '🎵'}<div class="pl" title="เล่นทั้งอัลบั้ม" onclick="event.stopPropagation();Music.playAlbum('${esc(a.id)}')">▶</div></div>
             <div class="t">${esc(a.album || a.id)}</div><div class="a">${esc(a.artist || '')} · ${a.tracks} เพลง</div>
           </div>`).join('')}</div>`
       : `<div style="padding:40px 20px;text-align:center;color:var(--subtext);line-height:1.9">
@@ -518,6 +597,6 @@
     if (isAdmin()) loadIndex(ix => { if (ix && ix.clientId) loadGis().catch(() => {}); });
   }
 
-  window.Music = { onLogin, loadPage, renderInDetail, playDetail, playAlbum, createFolder, scan, shuffle, setQuality, saveClientId, signOutGoogle, setRoot,
+  window.Music = { onLogin, loadPage, renderInDetail, playDetail, playAlbum, createFolder, scan, shuffle, setQuality, saveClientId, signOutGoogle, setRoot, openAlbum, openQueue, playList, shuffleList,
     has, refreshBadges, next, prev, toggle, stop, openCurrent, _rec: null };
 })();
