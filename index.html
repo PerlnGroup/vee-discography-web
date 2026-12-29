@@ -517,7 +517,7 @@ body.mp-on #toast-container { bottom: 100px; }
 <script src="crate.js?v=1"></script>
 <script src="quick-login.js?v=1"></script>
 <script src="wishlist.js?v=1"></script>
-<script src="music.js?v=1"></script>
+<script src="music.js?v=2"></script>
 <script defer src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 </head>
@@ -992,7 +992,7 @@ function _makeRunnerInstance() {
     'registerDevice','deviceLogin','listDevices','revokeDevice','forgetThisDevice',
     'getArtistAlbums','setAlbumOrder','getArtists','setArtistImage',
     'getWishlist','addWishlist','updateWishlist','deleteWishlist','checkWishlistNow','setWishlistSettings',
-    'getMusicIndex','scanMusicLibrary','createMusicFolder','getTracks','setMusicClientId',
+    'getMusicIndex','scanMusicLibrary','createMusicFolder','getTracks','setMusicClientId','setMusicRoot',
   ];
   actions.forEach(action => {
     inst[action] = function(...params) {

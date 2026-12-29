@@ -183,7 +183,7 @@
   async function fetchBlobUrl(fileId) {
     if (M.blobs.has(fileId)) return M.blobs.get(fileId);
     let tok = await getToken();
-    const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?alt=media';
+    const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?alt=media&supportsAllDrives=true';
     let r = await fetch(url, { headers: { Authorization: 'Bearer ' + tok } });
     if (r.status === 401) { tok = await getToken(true); r = await fetch(url, { headers: { Authorization: 'Bearer ' + tok } }); }
     if (!r.ok) throw new Error('ดึงไฟล์จาก Drive ไม่ได้ (HTTP ' + r.status + ')');
@@ -390,6 +390,7 @@
         <button class="btn btn-ghost btn-sm" onclick="Music.shuffle()">🔀 สุ่มอัลบั้ม</button>
         <button class="btn btn-secondary btn-sm" id="mus-scan-btn" onclick="Music.scan()">🔄 สแกนคลังเพลง</button>
         ${M.index && M.index.rootUrl ? `<a class="btn btn-ghost btn-sm" href="${esc(M.index.rootUrl)}" target="_blank" rel="noopener">📁 เปิดใน Drive</a>` : ''}
+        <button class="btn btn-ghost btn-sm" onclick="Music.setRoot()" title="เลือกโฟลเดอร์คลังเพลง">⚙️ โฟลเดอร์</button>
         ${clientId() ? `<button class="btn btn-ghost btn-sm" onclick="Music.signOutGoogle()" title="ยกเลิกสิทธิ์อ่าน Drive ในเบราว์เซอร์นี้">🔓</button>` : ''}
       </div></div>`;
   }
@@ -434,7 +435,7 @@
     const list = albums();
     const total = list.reduce((s, a) => s + (a.tracks || 0), 0);
     root.innerHTML = header() + (clientId() ? '' : setupCard()) + (list.length
-      ? `<div style="font-size:12px;color:var(--subtext);margin-bottom:14px">${fmt(list.length)} อัลบั้ม · ${fmt(total)} เพลง</div>
+      ? `<div style="font-size:12px;color:var(--subtext);margin-bottom:14px">${fmt(list.length)} อัลบั้ม · ${fmt(total)} เพลง${rootNote()}</div>
          <div class="mus-grid">${list.map(a => `
           <div class="mus-al" onclick="Music.playAlbum('${esc(a.id)}')">
             <div class="im">${a.image ? `<img src="${esc(a.image)}" loading="lazy" alt="">` : '🎵'}<div class="pl">▶</div></div>
@@ -443,7 +444,7 @@
       : `<div style="padding:40px 20px;text-align:center;color:var(--subtext);line-height:1.9">
           ยังไม่มีไฟล์เพลงในคลัง<br>
           วิธีเพิ่ม: เปิดรายละเอียดแผ่น → <b>📁 สร้างโฟลเดอร์เพลง</b> → ลากไฟล์ใส่ใน Drive<br>
-          หรือสร้างโฟลเดอร์เองใน "Vee Discography Music" โดยตั้งชื่อขึ้นต้นด้วยรหัสแผ่น เช่น <b>VN00012 - ศิลปิน - อัลบั้ม</b> แล้วกด 🔄 สแกนคลังเพลง</div>`);
+          หรือสร้างโฟลเดอร์เองใน "${esc((M.index && M.index.rootName) || 'Vee Discography Music')}" โดยตั้งชื่อขึ้นต้นด้วยรหัสแผ่น เช่น <b>VN00012 - ศิลปิน - อัลบั้ม</b> แล้วกด 🔄 สแกนคลังเพลง</div>`);
   }
 
   function playAlbum(id) {
@@ -473,6 +474,23 @@
       .scanMusicLibrary(S.token);
   }
 
+  function rootNote() {
+    const ix = M.index || {};
+    return ix.rootName ? ` · โฟลเดอร์: <a href="${esc(ix.rootUrl)}" target="_blank" rel="noopener" style="color:var(--accent)">${esc(ix.rootName)}</a>${ix.rootCustom ? ' (แชร์มาจากบัญชีอื่น)' : ''}` : '';
+  }
+
+  function setRoot() {
+    const cur = (M.index && M.index.rootCustom && M.index.rootUrl) || '';
+    const v = prompt('วางลิงก์โฟลเดอร์ Google Drive ที่จะใช้เป็นคลังเพลง\n(โฟลเดอร์ต้องแชร์ให้บัญชีของระบบเป็น "ผู้แก้ไข" หรือเป็นสมาชิก Shared drive)\n\nเว้นว่าง = กลับไปใช้โฟลเดอร์เดิมในบัญชีของระบบ', cur);
+    if (v === null) return;
+    toast('กำลังตรวจสิทธิ์โฟลเดอร์…', 'info');
+    run().withSuccessHandler(r => {
+      M.index = Object.assign(M.index || {}, { rootId: r.rootId, rootUrl: r.rootUrl, rootName: r.rootName, rootCustom: r.rootCustom });
+      toast(`ใช้โฟลเดอร์ "${r.rootName}" แล้ว · พบ ${r.scan.withTracks} อัลบั้ม`, 'success');
+      loadPage();
+    }).withFailureHandler(handleErr).setMusicRoot(v.trim(), S.token);
+  }
+
   function setQuality(v) { try { localStorage.setItem(Q_KEY, v); } catch (e) {} toast(v === 'lossless' ? 'เล่นไฟล์ FLAC ก่อน (ใช้เน็ตมากขึ้น)' : 'เล่น MP3/M4A ก่อน (ประหยัดเน็ต)', 'info'); }
 
   function onLogin() {
@@ -481,6 +499,6 @@
     if (isAdmin()) loadIndex(ix => { if (ix && ix.clientId) loadGis().catch(() => {}); });
   }
 
-  window.Music = { onLogin, loadPage, renderInDetail, playDetail, playAlbum, createFolder, scan, shuffle, setQuality, saveClientId, signOutGoogle,
+  window.Music = { onLogin, loadPage, renderInDetail, playDetail, playAlbum, createFolder, scan, shuffle, setQuality, saveClientId, signOutGoogle, setRoot,
     has, refreshBadges, next, prev, toggle, stop, openCurrent, _rec: null };
 })();
