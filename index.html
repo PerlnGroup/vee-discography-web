@@ -513,11 +513,11 @@ body.mp-on #toast-container { bottom: 100px; }
   .stat-grid { grid-template-columns: 1fr 1fr; }
 }
 </style>
-<link rel="stylesheet" href="crate.css?v=1">
-<script src="crate.js?v=1"></script>
+<link rel="stylesheet" href="crate.css?v=2">
+<script src="crate.js?v=2"></script>
 <script src="quick-login.js?v=1"></script>
 <script src="wishlist.js?v=1"></script>
-<script src="music.js?v=4"></script>
+<script src="music.js?v=5"></script>
 <script defer src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 </head>
@@ -1294,7 +1294,12 @@ function loadCrate(force) {
   google.script.run
     .withSuccessHandler(data => {
       const recs = (data && data.records) || [];
-      if (!S.crateMounted) { Crate.mount(root, recs, { onDetails: id => viewRecord(id) }); S.crateMounted = true; }
+      if (!S.crateMounted) { Crate.mount(root, recs, {
+        onDetails: id => viewRecord(id),
+        canPlay: id => !!(window.Music && Music.has(id)),
+        onPlay:  id => Music.playAlbum(id),
+        onPick:  id => Music.openAlbum(id),
+      }); S.crateMounted = true; }
       else Crate.setRecords(recs);
       S.crateStale = false;
     })

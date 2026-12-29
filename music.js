@@ -84,6 +84,7 @@
     document.body.appendChild(bar);
     const md = document.createElement('div');
     md.className = 'modal-backdrop'; md.id = 'mus-modal';
+    md.style.zIndex = '950';   // ให้อยู่เหนือหน้า Crate Digging (600) และแถบเครื่องเล่น (900)
     md.innerHTML = `<div class="modal" style="max-width:560px">
       <div class="modal-header"><span id="mus-modal-title">🎧</span><button class="modal-close" onclick="closeModal('mus-modal')">✕</button></div>
       <div class="modal-body" id="mus-modal-body"></div></div>`;

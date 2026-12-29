@@ -104,6 +104,7 @@
   background: rgba(5,5,10,.82); backdrop-filter: blur(6px); padding: 20px;
 }
 .crate-pull.open { display: flex; animation: crateFade .25s ease; }
+.pull-info .pull-actions + .pull-actions { margin-top: 8px; }
 @keyframes crateFade { from { opacity: 0; } }
 .pull-box { width: 100%; max-width: 640px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
 .pull-media { position: relative; width: min(60vw, 340px); height: min(60vw, 340px); margin-right: min(23vw, 130px); flex-shrink: 0; }

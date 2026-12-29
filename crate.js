@@ -1,6 +1,6 @@
 /* ═══════════════════════════════════════════════════════════════
  *  VEE DISCOGRAPHY — Crate Digging (คุ้ยลังแผ่นเสียง)
- *  ใช้:  Crate.mount(element, records, { onDetails(id), title })
+ *  ใช้:  Crate.mount(element, records, { onDetails(id), title, canPlay(id), onPlay(id), onPick(id) })
  *        Crate.setRecords(records)
  *  records: [{ id, type, artist, album, year, image, condition, price, genre, category }]
  * ═══════════════════════════════════════════════════════════════ */
@@ -230,6 +230,7 @@
     const chips = [r.type, r.year, r.condition, r.category, r.genre].filter(Boolean)
       .map(x => `<span>${esc(x)}</span>`).join('');
     const price = r.price ? `<span>ซื้อ ฿${Number(r.price).toLocaleString('th')}</span>` : '';
+    const playable = !!(opts.canPlay && opts.canPlay(r.id));
     pullEl.innerHTML = `
       <button class="pull-close" aria-label="ปิด">✕</button>
       <div class="pull-box">
@@ -243,9 +244,13 @@
           <div class="p-artist">${esc(r.artist)}</div>
           <div class="p-album">${esc(r.album)}</div>
           <div class="pull-chips">${chips}${price}<span style="opacity:.7">${esc(r.id)}</span></div>
+          ${playable ? `<div class="pull-actions">
+            <button class="btn btn-primary btn-sm" data-act="p-play">▶️ ฟังเพลง</button>
+            <button class="btn btn-secondary btn-sm" data-act="p-pick">☰ เลือกเพลง</button>
+          </div>` : ''}
           <div class="pull-actions">
             <button class="btn btn-ghost btn-sm" data-act="p-prev">‹ ก่อนหน้า</button>
-            <button class="btn btn-primary btn-sm" data-act="p-detail">📄 ดูรายละเอียด</button>
+            <button class="btn ${playable ? 'btn-ghost' : 'btn-primary'} btn-sm" data-act="p-detail">📄 ดูรายละเอียด</button>
             <button class="btn btn-ghost btn-sm" data-act="p-next">ถัดไป ›</button>
           </div>
         </div>
@@ -254,6 +259,11 @@
     pullEl.querySelector('[data-act="p-prev"]').onclick = () => { go(cur - 1); openPull(); };
     pullEl.querySelector('[data-act="p-next"]').onclick = () => { go(cur + 1); openPull(); };
     pullEl.querySelector('[data-act="p-detail"]').onclick = () => { const id = r.id; closePull(); if (opts.onDetails) opts.onDetails(id); };
+    if (playable) {
+      // เปิดเพลงโดยไม่ปิดหน้าดึงแผ่น — แผ่นหมุนต่อ ฟังไปดูปกไป
+      pullEl.querySelector('[data-act="p-play"]').onclick = () => { opts.onPlay && opts.onPlay(r.id); const d = pullEl.querySelector('.pull-disc'); d && d.classList.add('spinning'); };
+      pullEl.querySelector('[data-act="p-pick"]').onclick = () => { opts.onPick && opts.onPick(r.id); };
+    }
     pullEl.classList.add('open');
     const disc = pullEl.querySelector('.pull-disc');
     setTimeout(() => disc && disc.classList.add('spinning'), 900);
