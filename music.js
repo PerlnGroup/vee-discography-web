@@ -96,7 +96,8 @@
     audio.addEventListener('loadedmetadata', onTime);
     audio.addEventListener('play', () => setPlayIcon(true));
     audio.addEventListener('pause', () => setPlayIcon(false));
-    audio.addEventListener('ended', () => next(true));
+    // เสียงเงียบที่ใช้ปลดล็อกการเล่น (data:) จบเร็วมาก — ต้องไม่นับเป็น "เพลงจบ" ไม่งั้นจะข้ามเพลงระหว่างรอโหลด/รอสิทธิ์ Google
+    audio.addEventListener('ended', () => { if (!audio.src || audio.src.startsWith('data:') || M.loadingId) return; next(true); });
     audio.addEventListener('error', () => { if (M.idx >= 0 && audio.src && !audio.src.startsWith('data:')) { toast('เล่นไฟล์นี้ไม่ได้ (เบราว์เซอร์อาจไม่รองรับไฟล์ชนิดนี้) — ข้ามไปเพลงถัดไป', 'error'); setTimeout(() => next(true), 1200); } });
     const seek = document.getElementById('mp-seek');
     seek.addEventListener('input', () => { if (audio.duration) audio.currentTime = seek.value / 1000 * audio.duration; });
@@ -253,6 +254,7 @@
       const u = await fetchBlobUrl(f.id);
       if (M.loadingId !== myId) return;          // ผู้ใช้กดเปลี่ยนเพลงระหว่างโหลด
       audio.src = u;
+      M.loadingId = null;
       await audio.play().catch(e => { setPlayIcon(false); if (e && e.name === 'NotAllowedError') toast('แตะ ▶️ เพื่อเริ่มเล่น', 'info'); });
       showBar(t, false);
       markPlaying();
