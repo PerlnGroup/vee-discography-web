@@ -27,7 +27,7 @@
   const css = `
   #mp-bar{position:fixed;left:0;right:0;bottom:0;z-index:900;background:rgba(22,33,62,.97);backdrop-filter:blur(10px);
     border-top:1px solid var(--border);display:none;padding:8px 14px calc(8px + env(safe-area-inset-bottom));}
-  body.mp-on{padding-bottom:84px}
+  body.mp-on{padding-bottom:calc(var(--mp-h,84px) + 8px)}
   #mp-bar .mp-row{display:flex;align-items:center;gap:12px;max-width:1100px;margin:0 auto}
   #mp-cover{width:48px;height:48px;border-radius:6px;object-fit:cover;background:var(--surface);flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:22px;overflow:hidden}
   #mp-cover img{width:100%;height:100%;object-fit:cover}
@@ -301,6 +301,7 @@
     const bar = document.getElementById('mp-bar');
     bar.style.display = 'block';
     document.body.classList.add('mp-on');
+    syncBarHeight();
     document.getElementById('mp-cover').innerHTML = t.image ? `<img src="${esc(t.image)}" alt="">` : '🎵';
     document.getElementById('mp-title').textContent = (loading ? '⏳ ' : '') + t.title;
     document.getElementById('mp-sub').textContent = [t.artist, t.album].filter(Boolean).join(' · ') + `  (${M.idx + 1}/${M.queue.length})`;
@@ -313,6 +314,13 @@
       } catch (e) {}
     }
   }
+
+  // ความสูงจริงของแถบเล่นเพลง → ให้หน้าต่าง/Crate หยุดเหนือแถบพอดี (มือถือกับคอมสูงไม่เท่ากัน)
+  function syncBarHeight() {
+    const bar = document.getElementById('mp-bar');
+    if (bar && bar.offsetHeight) document.body.style.setProperty('--mp-h', bar.offsetHeight + 'px');
+  }
+  window.addEventListener('resize', () => { if (document.body.classList.contains('mp-on')) syncBarHeight(); });
 
   function markPlaying() {
     const t = cur();

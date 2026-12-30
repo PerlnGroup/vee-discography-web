@@ -354,6 +354,11 @@ tr:hover td { background: rgba(255,255,255,.02); }
 
 .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.75); z-index: 500; align-items: center; justify-content: center; padding: 20px; }
 .modal-backdrop.open { display: flex; }
+/* แถบเล่นเพลงเปิดอยู่ → หน้าต่างทุกอันหยุดเหนือแถบ ไม่ให้แถบบังปุ่ม */
+body.mp-on .modal-backdrop { bottom: var(--mp-h, 88px); }
+body.mp-on .modal { max-height: calc(100vh - var(--mp-h, 88px) - 40px); max-height: calc(100dvh - var(--mp-h, 88px) - 40px); }
+body.mp-on .crate-pull { bottom: var(--mp-h, 88px); }
+body.mp-on #install-banner { bottom: calc(var(--mp-h, 88px) + 12px) !important; }
 .modal { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); width: 100%; max-width: 620px; max-height: 90vh; overflow-y: auto; box-shadow: var(--shadow); }
 .modal-header { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 16px; position: sticky; top: 0; background: var(--surface); z-index: 1; }
 .modal-close { background: none; border: none; color: var(--subtext); font-size: 20px; line-height: 1; padding: 4px 8px; }
@@ -370,7 +375,7 @@ tr:hover td { background: rgba(255,255,255,.02); }
 .form-label { font-size: 12px; color: var(--subtext); font-weight: 600; }
 .form-label .req { color: var(--accent); }
 
-body.mp-on #toast-container { bottom: 100px; }
+body.mp-on #toast-container { bottom: calc(var(--mp-h, 88px) + 12px); }
 #toast-container { position: fixed; bottom: 24px; right: 24px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; }
 .toast { padding: 12px 18px; border-radius: 8px; font-size: 13px; font-weight: 500; box-shadow: var(--shadow); min-width: 240px; animation: slideIn .2s ease; display: flex; align-items: center; gap: 8px; }
 @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } }
@@ -520,7 +525,7 @@ body.mp-on #toast-container { bottom: 100px; }
 <script src="crate.js?v=3"></script>
 <script src="quick-login.js?v=1"></script>
 <script src="wishlist.js?v=1"></script>
-<script src="music.js?v=10"></script>
+<script src="music.js?v=11"></script>
 <script defer src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 </head>
