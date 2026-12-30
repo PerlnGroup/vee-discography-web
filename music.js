@@ -1,6 +1,6 @@
 /* ═══════════════════════════════════════════════════════════════
  *  VEE DISCOGRAPHY — คลังเพลงส่วนตัว (เล่นไฟล์จาก Google Drive)
- *  - เฉพาะ Admin
+ *  - ฟังเพลง: Admin + ผู้ใช้ที่ Admin เปิดสิทธิ์ "ฟังเพลงได้" · จัดการคลังเพลง: Admin เท่านั้น
  *  - ไฟล์อยู่ใน Drive แบบส่วนตัว → เบราว์เซอร์ขอสิทธิ์ "อ่าน Drive อย่างเดียว" จาก Google เอง
  *    (Google Identity Services + OAuth Client ID ของผู้ใช้) แล้วดึงไฟล์ผ่าน Drive API
  *  ใช้ helper จาก index.html: google.script.run, S, esc, toast, handleErr, fmt
@@ -14,7 +14,8 @@
     loadingId: null,
     unlocked: false,
   };
-  const isAdmin = () => S.user && S.user.role === 'Admin';
+  const isAdmin = () => S.user && S.user.role === 'Admin';          // จัดการคลังเพลงได้
+  const canListen = () => isAdmin() || !!M.allowed;                 // ฟังเพลงได้
   const Q_KEY = 'vee_mq';                       // 'lossy' (ประหยัด) | 'lossless' (เต็ม)
   const quality = () => { try { return localStorage.getItem(Q_KEY) || 'lossy'; } catch (e) { return 'lossy'; } };
   const pickFile = t => (quality() === 'lossless' ? (t.lossless || t.lossy) : (t.lossy || t.lossless));
@@ -287,7 +288,8 @@
     if (audio.paused) audio.play(); else audio.pause();
   }
   function stop() {
-    if (audio) { audio.pause(); audio.removeAttribute('src'); audio.load(); }
+    if (!audio) return;
+    audio.pause(); audio.removeAttribute('src'); audio.load();
     M.blobs.forEach(u => URL.revokeObjectURL(u)); M.blobs.clear();
     M.queue = []; M.idx = -1; M.loadingId = null;
     document.getElementById('mp-bar').style.display = 'none';
@@ -425,10 +427,9 @@
   function openCurrent() { const t = cur(); if (t && typeof viewRecord === 'function') viewRecord(t.recordId); }
 
   // ── index (ใครมีเพลง) ──────────────────────────────────────────
-  function loadIndex(cb) {
-    if (!isAdmin()) return;
-    run().withSuccessHandler(ix => { M.index = ix; if (cb) cb(ix); refreshBadges(); })
-      .withFailureHandler(() => {}).getMusicIndex(S.token);
+  function loadIndex(cb, onFail) {
+    run().withSuccessHandler(ix => { M.index = ix; M.allowed = true; if (cb) cb(ix); refreshBadges(); })
+      .withFailureHandler(err => { M.allowed = false; if (onFail) onFail(err); }).getMusicIndex(S.token);
   }
   function has(id) { return !!(M.index && M.index.records && M.index.records[id]); }
   function refreshBadges() {
@@ -442,7 +443,7 @@
 
   // ── ในหน้ารายละเอียดแผ่น ────────────────────────────────────────
   function renderInDetail(r) {
-    if (!isAdmin() || !r || !r.id) return;
+    if (!canListen() || !r || !r.id) return;
     mount();
     const body = document.getElementById('view-modal-body');
     let sec = document.getElementById('mus-sec');
@@ -457,6 +458,7 @@
         else delete M.index.records[r.id];
         refreshBadges();
       }
+      if (!tracks.length && !isAdmin()) { sec.remove(); return; }   // ผู้ฟัง: แผ่นที่ไม่มีเพลงไม่ต้องแสดงอะไร
       if (!tracks.length) {
         sec.innerHTML = `<div class="mus-head"><b>🎧 เพลง</b></div>
           <div style="font-size:12px;color:var(--subtext);line-height:1.7;margin-bottom:10px">
@@ -473,7 +475,7 @@
       M._rec = r;
       if (!clientId()) {
         sec.innerHTML = `<div class="mus-head"><b>🎧 เพลง (${tracks.length})</b></div><div style="font-size:12px;color:var(--subtext)">
-          มีไฟล์เพลงแล้ว แต่ยังไม่ได้ตั้งค่าการเชื่อม Google Drive — <a href="#" style="color:var(--accent)" onclick="closeModal('view-modal');navigate('music');return false">ไปตั้งค่าที่หน้า 🎧 คลังเพลง</a></div>`;
+          มีไฟล์เพลงแล้ว แต่ยังไม่ได้ตั้งค่าการเชื่อม Google Drive — ${isAdmin() ? `<a href="#" style="color:var(--accent)" onclick="closeModal('view-modal');navigate('music');return false">ไปตั้งค่าที่หน้า 🎧 คลังเพลง</a>` : 'ติดต่อ Admin'}</div>`;
         return;
       }
       const q = tracks.map((t, i) => Object.assign({}, t, { i: i, recordId: r.id, artist: r.artist, album: r.album, image: r.image }));
@@ -483,7 +485,7 @@
           <div style="display:flex;gap:6px">
             <button class="btn btn-primary btn-sm" onclick="Music.playList('detail',0)">▶️ เล่นทั้งแผ่น</button>
             <button class="btn btn-ghost btn-sm" onclick="Music.shuffleList('detail')" title="สุ่มลำดับเพลง">🔀</button>
-            <a class="btn btn-ghost btn-sm" href="${esc(res.folderUrl)}" target="_blank" rel="noopener" title="เปิดโฟลเดอร์ใน Drive">📁</a>
+            ${isAdmin() ? `<a class="btn btn-ghost btn-sm" href="${esc(res.folderUrl)}" target="_blank" rel="noopener" title="เปิดโฟลเดอร์ใน Drive">📁</a>` : ''}
           </div></div><div class="mus-tracks">${rows}</div>`;
       markPlaying();
     }).withFailureHandler(err => {
@@ -509,7 +511,9 @@
     mount();
     const root = document.getElementById('music-root');
     root.innerHTML = header() + '<div style="padding:40px;text-align:center"><div class="spinner spinner-dark"></div></div>';
-    loadIndex(renderPage);
+    loadIndex(renderPage, err => {
+      root.innerHTML = header() + `<div style="padding:40px 20px;text-align:center;color:var(--subtext)">${(err && err.message) === 'NO_MUSIC_ACCESS' ? 'บัญชีนี้ยังไม่ได้รับสิทธิ์ฟังเพลง — ติดต่อ Admin' : '❌ ' + esc((err && err.message) || 'โหลดไม่ได้')}</div>`;
+    });
   }
 
   function header() {
@@ -522,9 +526,9 @@
           <option value="lossless" ${q === 'lossless' ? 'selected' : ''}>💎 เต็ม (FLAC ก่อน)</option>
         </select>
         <button class="btn btn-ghost btn-sm" onclick="Music.shuffle()">🔀 สุ่มอัลบั้ม</button>
-        <button class="btn btn-secondary btn-sm" id="mus-scan-btn" onclick="Music.scan()">🔄 สแกนคลังเพลง</button>
+        ${isAdmin() ? `<button class="btn btn-secondary btn-sm" id="mus-scan-btn" onclick="Music.scan()">🔄 สแกนคลังเพลง</button>
         ${M.index && M.index.rootUrl ? `<a class="btn btn-ghost btn-sm" href="${esc(M.index.rootUrl)}" target="_blank" rel="noopener">📁 เปิดใน Drive</a>` : ''}
-        <button class="btn btn-ghost btn-sm" onclick="Music.setRoot()" title="เลือกโฟลเดอร์คลังเพลง">⚙️ โฟลเดอร์</button>
+        <button class="btn btn-ghost btn-sm" onclick="Music.setRoot()" title="เลือกโฟลเดอร์คลังเพลง">⚙️ โฟลเดอร์</button>` : `<button class="btn btn-ghost btn-sm" onclick="Music.loadPage()" title="โหลดใหม่">🔄</button>`}
         ${clientId() ? `<button class="btn btn-ghost btn-sm" onclick="Music.signOutGoogle()" title="ยกเลิกสิทธิ์อ่าน Drive ในเบราว์เซอร์นี้">🔓</button>` : ''}
       </div></div>`;
   }
@@ -568,13 +572,17 @@
     const root = document.getElementById('music-root');
     const list = albums();
     const total = list.reduce((s, a) => s + (a.tracks || 0), 0);
-    root.innerHTML = header() + (clientId() ? '' : setupCard()) + (list.length
-      ? `<div style="font-size:12px;color:var(--subtext);margin-bottom:14px">${fmt(list.length)} อัลบั้ม · ${fmt(total)} เพลง${rootNote()}</div>
+    const noClient = !clientId()
+      ? (isAdmin() ? setupCard() : '<div class="wl-box" style="margin-bottom:14px;padding:12px;border-radius:10px;background:var(--surface2);font-size:13px">ยังไม่ได้ตั้งค่าการเชื่อม Google Drive — ติดต่อ Admin</div>')
+      : '';
+    root.innerHTML = header() + noClient + (list.length
+      ? `<div style="font-size:12px;color:var(--subtext);margin-bottom:14px">${fmt(list.length)} อัลบั้ม · ${fmt(total)} เพลง${isAdmin() ? rootNote() : ''}${!isAdmin() ? ' · ครั้งแรกที่กดเล่น Google จะถามสิทธิ์ — เลือกบัญชี Google ที่ได้รับแชร์โฟลเดอร์เพลง' : ''}</div>
          <div class="mus-grid">${list.map(a => `
           <div class="mus-al" onclick="Music.openAlbum('${esc(a.id)}')">
             <div class="im">${a.image ? `<img src="${esc(a.image)}" loading="lazy" alt="">` : '🎵'}<div class="pl" title="เล่นทั้งอัลบั้ม" onclick="event.stopPropagation();Music.playAlbum('${esc(a.id)}')">▶</div></div>
             <div class="t">${esc(a.album || a.id)}</div><div class="a">${esc(a.artist || '')} · ${a.tracks} เพลง</div>
           </div>`).join('')}</div>`
+      : !isAdmin() ? '<div style="padding:40px 20px;text-align:center;color:var(--subtext)">ยังไม่มีไฟล์เพลงในคลัง</div>'
       : `<div style="padding:40px 20px;text-align:center;color:var(--subtext);line-height:1.9">
           ยังไม่มีไฟล์เพลงในคลัง<br>
           วิธีเพิ่ม: เปิดรายละเอียดแผ่น → <b>📁 สร้างโฟลเดอร์เพลง</b> → ลากไฟล์ใส่ใน Drive<br>
@@ -630,9 +638,15 @@
 
   function onLogin() {
     const nav = document.getElementById('nav-music');
+    M.allowed = false; M.index = null; M.tcache = {}; M.tok = null; M.tokenClient = null;
     if (nav) nav.style.display = isAdmin() ? '' : 'none';
     if (isAdmin()) mount();
-    if (isAdmin()) loadIndex(ix => { if (ix && ix.clientId) loadGis().catch(() => {}); });
+    // ทุกคนลองโหลด — ถ้าได้รับสิทธิ์ฟังเพลง เมนู 🎧 จะโผล่ขึ้นมา
+    loadIndex(ix => {
+      if (nav) nav.style.display = '';
+      mount();
+      if (ix && ix.clientId) loadGis().catch(() => {});
+    }, () => { if (nav && !isAdmin()) nav.style.display = 'none'; });
   }
 
   window.Music = { onLogin, loadPage, renderInDetail, playDetail, playAlbum, createFolder, scan, shuffle, setQuality, saveClientId, signOutGoogle, setRoot, openAlbum, openQueue, playList, shuffleList, renderTrackPanel,

@@ -520,7 +520,7 @@ body.mp-on #toast-container { bottom: 100px; }
 <script src="crate.js?v=3"></script>
 <script src="quick-login.js?v=1"></script>
 <script src="wishlist.js?v=1"></script>
-<script src="music.js?v=9"></script>
+<script src="music.js?v=10"></script>
 <script defer src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 </head>
@@ -807,8 +807,8 @@ body.mp-on #toast-container { bottom: 100px; }
       <div class="card">
         <div class="table-wrap">
           <table>
-            <thead><tr><th>#</th><th>ชื่อ-สกุล</th><th>Email</th><th>Role</th><th>สถานะ</th><th>วันที่สร้าง</th><th>Password</th><th></th></tr></thead>
-            <tbody id="users-tbody"><tr><td colspan="8" style="text-align:center;padding:30px;color:var(--subtext)"><div class="spinner spinner-dark"></div></td></tr></tbody>
+            <thead><tr><th>#</th><th>ชื่อ-สกุล</th><th>Email</th><th>Role</th><th>สถานะ</th><th>วันที่สร้าง</th><th>Password</th><th title="ฟังเพลงในคลังเพลงได้">🎧 ฟังเพลง</th><th></th></tr></thead>
+            <tbody id="users-tbody"><tr><td colspan="9" style="text-align:center;padding:30px;color:var(--subtext)"><div class="spinner spinner-dark"></div></td></tr></tbody>
           </table>
         </div>
       </div>
@@ -995,7 +995,7 @@ function _makeRunnerInstance() {
     'registerDevice','deviceLogin','listDevices','revokeDevice','forgetThisDevice',
     'getArtistAlbums','setAlbumOrder','getArtists','setArtistImage',
     'getWishlist','addWishlist','updateWishlist','deleteWishlist','checkWishlistNow','setWishlistSettings',
-    'getMusicIndex','scanMusicLibrary','createMusicFolder','getTracks','setMusicClientId','setMusicRoot',
+    'getMusicIndex','scanMusicLibrary','createMusicFolder','getTracks','setMusicClientId','setMusicRoot','getMusicListeners','setMusicListener',
   ];
   actions.forEach(action => {
     inst[action] = function(...params) {
@@ -1160,6 +1160,7 @@ function togglePin() {
 function doLogout() {
   if (!confirm('ออกจากระบบ?')) return;
   google.script.run.logout(S.token);
+  if (window.Music) Music.stop();
   showStart();
 }
 
@@ -1870,19 +1871,24 @@ function submitRecord(e) {
 }
 
 // ── Users ──────────────────────────────────────────────────────────────────
+let _musicListeners = null;   // อีเมลที่ได้รับสิทธิ์ฟังเพลง (null = ยังไม่โหลด)
 function loadUsers() {
-  document.getElementById('users-tbody').innerHTML='<tr><td colspan="8" style="text-align:center;padding:30px"><div class="spinner spinner-dark"></div></td></tr>';
+  google.script.run
+    .withSuccessHandler(list => { _musicListeners = (list || []).map(e => String(e).toLowerCase()); if (Object.keys(_userMap).length) renderUsers(Object.values(_userMap)); })
+    .withFailureHandler(() => { _musicListeners = null; })
+    .getMusicListeners(S.token);
+  document.getElementById('users-tbody').innerHTML='<tr><td colspan="9" style="text-align:center;padding:30px"><div class="spinner spinner-dark"></div></td></tr>';
   google.script.run
     .withSuccessHandler(users => {
       try { renderUsers(users); }
       catch(e) {
         document.getElementById('users-tbody').innerHTML =
-          `<tr><td colspan="8" style="text-align:center;padding:30px;color:var(--accent)">❌ เกิดข้อผิดพลาด: ${esc(e.message)}</td></tr>`;
+          `<tr><td colspan="9" style="text-align:center;padding:30px;color:var(--accent)">❌ เกิดข้อผิดพลาด: ${esc(e.message)}</td></tr>`;
       }
     })
     .withFailureHandler(err => {
       document.getElementById('users-tbody').innerHTML =
-        `<tr><td colspan="8" style="text-align:center;padding:30px;color:var(--accent)">❌ ${esc((err&&err.message)||'โหลดไม่ได้')}</td></tr>`;
+        `<tr><td colspan="9" style="text-align:center;padding:30px;color:var(--accent)">❌ ${esc((err&&err.message)||'โหลดไม่ได้')}</td></tr>`;
     })
     .getUsers(S.token);
 }
@@ -1895,7 +1901,7 @@ function renderUsers(users) {
   _userMap = {};
   if (!Array.isArray(users)) {
     document.getElementById('users-tbody').innerHTML =
-      '<tr><td colspan="8" style="text-align:center;padding:30px;color:var(--accent)">❌ ข้อมูลไม่ถูกต้อง</td></tr>';
+      '<tr><td colspan="9" style="text-align:center;padding:30px;color:var(--accent)">❌ ข้อมูลไม่ถูกต้อง</td></tr>';
     return;
   }
   users.forEach(u => { _userMap[u.id] = u; });
@@ -1908,12 +1914,28 @@ function renderUsers(users) {
         <td><span style="color:${u.status==='Active'?'var(--green)':'var(--subtext)'}">${esc(u.status)}</span></td>
         <td style="font-size:12px;color:var(--subtext)">${esc(String(u.created||''))}</td>
         <td style="font-size:12px;color:var(--subtext)">${u.pin?'••••••':'—'}</td>
+        <td style="text-align:center">${u.role==='Admin' ? '<span title="Admin ฟังได้เสมอ" style="color:var(--green)">✓</span>'
+          : _musicListeners === null ? '<span style="color:var(--subtext)">…</span>'
+          : `<input type="checkbox" style="width:18px;height:18px;cursor:pointer" ${_musicListeners.includes(String(u.email||'').toLowerCase())?'checked':''} onchange="toggleMusicListener(${u.id}, this)">`}</td>
         <td style="white-space:nowrap">
           <button class="btn btn-ghost btn-sm" onclick="openUserModalById(${u.id})">✏️</button>
           <button class="btn btn-danger btn-sm" onclick="deleteUserConfirm(${u.id})">🗑</button>
         </td>
       </tr>`).join('')
-    : '<tr><td colspan="8" style="text-align:center;padding:30px;color:var(--subtext)">ยังไม่มีผู้ใช้</td></tr>';
+    : '<tr><td colspan="9" style="text-align:center;padding:30px;color:var(--subtext)">ยังไม่มีผู้ใช้</td></tr>';
+}
+
+function toggleMusicListener(id, el) {
+  const u = _userMap[id]; if (!u) return;
+  const on = el.checked; el.disabled = true;
+  google.script.run
+    .withSuccessHandler(list => {
+      el.disabled = false;
+      _musicListeners = (list || []).map(e => String(e).toLowerCase());
+      toast(on ? `${u.name || u.email} ฟังเพลงได้แล้ว — อย่าลืมแชร์โฟลเดอร์เพลงใน Drive ให้บัญชี Google ของเขา (ผู้มีสิทธิ์อ่าน) และเพิ่มเป็น Test user` : `ปิดสิทธิ์ฟังเพลงของ ${u.name || u.email} แล้ว`, on ? 'info' : 'success');
+    })
+    .withFailureHandler(err => { el.disabled = false; el.checked = !on; handleErr(err); })
+    .setMusicListener(u.email, on, S.token);
 }
 
 // เปิด modal โดยดึงข้อมูลจาก _userMap แทนการส่ง JSON ผ่าน onclick
