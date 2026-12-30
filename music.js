@@ -53,6 +53,19 @@
   .mus-ahead .im{width:84px;height:84px;border-radius:8px;overflow:hidden;background:var(--surface2);flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:32px}
   .mus-ahead .im img{width:100%;height:100%;object-fit:cover}
   .mus-tr .pi{width:16px;flex-shrink:0;text-align:center;font-size:11px}
+  .mus-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
+  .mus-bar select{width:auto}
+  .mus-search{flex:1 1 260px;display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:0 12px}
+  .mus-search input{border:none;background:none;padding:10px 0;flex:1;min-width:0;outline:none}
+  .mus-segs{display:flex;border:1px solid var(--border);border-radius:10px;overflow:hidden}
+  .mus-seg{background:var(--surface);border:none;color:var(--subtext);padding:9px 14px;font-size:13px;cursor:pointer}
+  .mus-seg.on{background:var(--accent);color:#fff;font-weight:700}
+  .mus-songhits{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px;margin-bottom:18px;max-height:320px;overflow:auto}
+  .mus-h{font-weight:700;font-size:13px;margin:2px 6px 8px}
+  .mus-artist{margin-bottom:26px}
+  .mus-ah{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+  .mus-ah .nm{font-weight:800;font-size:17px}
+  .mus-ah .ct{font-size:12px;color:var(--subtext);flex:1}
   .mus-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
   .mus-al{cursor:pointer}
   .mus-al .im{aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--surface2);display:flex;align-items:center;justify-content:center;font-size:36px;position:relative}
@@ -576,34 +589,140 @@
     }).withFailureHandler(handleErr).setMusicClientId(v.trim(), S.token);
   }
 
+  // ── ตัวกรอง/ค้นหา/มุมมอง (จำค่าไว้ในเครื่อง) ─────────────────────────
+  const F_KEY = 'vee_mus_filter';
+  M.f = (() => { try { return Object.assign({ q: '', view: 'albums', type: 'all', sort: 'artist' }, JSON.parse(localStorage.getItem(F_KEY) || '{}'), { q: '' }); } catch (e) { return { q: '', view: 'albums', type: 'all', sort: 'artist' }; } })();
+  function saveF() { try { const { view, type, sort } = M.f; localStorage.setItem(F_KEY, JSON.stringify({ view, type, sort })); } catch (e) {} }
+  const norm = x => String(x == null ? '' : x).toLowerCase().normalize('NFC').replace(/\s+/g, ' ').trim();
+  const cmpTh = (a, b) => String(a || '').localeCompare(String(b || ''), 'th', { numeric: true, sensitivity: 'base' });
+
+  function filtered() {
+    const q = norm(M.f.q);
+    let list = albums().filter(a => M.f.type === 'all' || a.type === M.f.type);
+    const songs = [];
+    if (q) {
+      list = list.filter(a => {
+        const hitMeta = norm(a.artist).includes(q) || norm(a.album).includes(q) || norm(a.id).includes(q);
+        let hitSong = false;
+        (a.titles || []).forEach((t, i) => { if (norm(t).includes(q)) { hitSong = true; songs.push({ a: a, i: i, title: t }); } });
+        return hitMeta || hitSong;
+      });
+    }
+    const by = {
+      artist : (a, b) => cmpTh(a.artist, b.artist) || cmpTh(a.album, b.album),
+      album  : (a, b) => cmpTh(a.album, b.album) || cmpTh(a.artist, b.artist),
+      recent : (a, b) => String(b.updated || '').localeCompare(String(a.updated || '')) || cmpTh(a.artist, b.artist),
+      tracks : (a, b) => (b.tracks || 0) - (a.tracks || 0) || cmpTh(a.artist, b.artist),
+    }[M.f.sort] || ((a, b) => cmpTh(a.artist, b.artist));
+    list.sort(by);
+    return { list: list, songs: songs.slice(0, 60) };
+  }
+
+  function albumCard(a) {
+    return `<div class="mus-al" onclick="Music.openAlbum('${esc(a.id)}')">
+      <div class="im">${a.image ? `<img src="${esc(a.image)}" loading="lazy" alt="">` : '🎵'}<div class="pl" title="เล่นทั้งอัลบั้ม" onclick="event.stopPropagation();Music.playAlbum('${esc(a.id)}')">▶</div></div>
+      <div class="t">${esc(a.album || a.id)}</div><div class="a">${esc(a.artist || '')} · ${a.tracks} เพลง${a.type ? ' · ' + esc(a.type) : ''}</div>
+    </div>`;
+  }
+
+  function toolbar() {
+    const f = M.f, seg = (v, label) => `<button class="mus-seg ${f.view === v ? 'on' : ''}" onclick="Music.setF('view','${v}')">${label}</button>`;
+    return `<div class="mus-bar">
+      <div class="mus-search"><span>🔍</span><input type="search" id="mus-q" placeholder="ค้นหาศิลปิน อัลบั้ม หรือชื่อเพลง…" value="${esc(f.q)}" oninput="Music.setQ(this.value)" autocomplete="off"></div>
+      <div class="mus-segs">${seg('albums', '💿 อัลบั้ม')}${seg('artists', '👤 ศิลปิน')}</div>
+      <select onchange="Music.setF('type',this.value)" title="ประเภท">
+        <option value="all" ${f.type === 'all' ? 'selected' : ''}>ทุกประเภท</option>
+        <option value="Vinyl" ${f.type === 'Vinyl' ? 'selected' : ''}>Vinyl</option>
+        <option value="CD" ${f.type === 'CD' ? 'selected' : ''}>CD</option>
+      </select>
+      <select onchange="Music.setF('sort',this.value)" title="เรียงตาม">
+        <option value="artist" ${f.sort === 'artist' ? 'selected' : ''}>เรียง: ศิลปิน ก–ฮ / A–Z</option>
+        <option value="album" ${f.sort === 'album' ? 'selected' : ''}>เรียง: ชื่ออัลบั้ม</option>
+        <option value="recent" ${f.sort === 'recent' ? 'selected' : ''}>เรียง: เพิ่มเพลงล่าสุด</option>
+        <option value="tracks" ${f.sort === 'tracks' ? 'selected' : ''}>เรียง: จำนวนเพลงมากสุด</option>
+      </select>
+    </div>`;
+  }
+
+  function renderResults() {
+    const box = document.getElementById('mus-results');
+    if (!box) return;
+    const all = albums();
+    const { list, songs } = filtered();
+    const total = list.reduce((s, a) => s + (a.tracks || 0), 0);
+    const q = M.f.q.trim();
+    let html = `<div style="font-size:12px;color:var(--subtext);margin-bottom:14px">${q || M.f.type !== 'all' ? `พบ ${fmt(list.length)} จาก ${fmt(all.length)} อัลบั้ม` : `${fmt(list.length)} อัลบั้ม`} · ${fmt(total)} เพลง${isAdmin() ? rootNote() : ''}${!isAdmin() && !q ? ' · ครั้งแรกที่กดเล่น Google จะถามสิทธิ์ — เลือกบัญชี Google ที่ได้รับแชร์โฟลเดอร์เพลง' : ''}</div>`;
+    if (songs.length) {
+      html += `<div class="mus-songhits"><div class="mus-h">🎵 เพลงที่ตรงกับ “${esc(q)}” (${songs.length})</div>
+        ${songs.map(s => `<div class="mus-tr" onclick="Music.playAlbum('${esc(s.a.id)}',${s.i})">
+          <span class="pi">▶</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title)}
+          <span style="color:var(--subtext);font-size:11px"> · ${esc(s.a.artist || '')} — ${esc(s.a.album || '')}</span></span></div>`).join('')}</div>`;
+    }
+    if (!list.length) {
+      html += `<div style="padding:40px 20px;text-align:center;color:var(--subtext)">ไม่พบอัลบั้มที่ตรงกับการค้นหา</div>`;
+    } else if (M.f.view === 'artists') {
+      const groups = new Map();
+      list.forEach(a => { const k = norm(a.artist) || '—'; if (!groups.has(k)) groups.set(k, { name: a.artist || '—', items: [] }); groups.get(k).items.push(a); });
+      const keys = [...groups.keys()].sort((x, y) => cmpTh(groups.get(x).name, groups.get(y).name));
+      html += keys.map(k => { const g = groups.get(k); const n = g.items.reduce((s, a) => s + (a.tracks || 0), 0);
+        return `<div class="mus-artist">
+          <div class="mus-ah"><span class="nm">${esc(g.name)}</span><span class="ct">${g.items.length} อัลบั้ม · ${n} เพลง</span>
+            <button class="btn btn-ghost btn-sm" onclick="Music.playArtist('${esc(k).replace(/'/g, '&#39;')}')">🔀 สุ่มเพลงศิลปินนี้</button></div>
+          <div class="mus-grid">${g.items.map(albumCard).join('')}</div></div>`; }).join('');
+    } else {
+      html += `<div class="mus-grid">${list.map(albumCard).join('')}</div>`;
+    }
+    box.innerHTML = html;
+  }
+
+  let qTimer = null;
+  function setQ(v) { M.f.q = v; clearTimeout(qTimer); qTimer = setTimeout(renderResults, 180); }
+  function setF(k, v) { M.f[k] = v; saveF(); if (k === 'view') { document.querySelectorAll('.mus-seg').forEach(b => b.classList.toggle('on', b.textContent.includes(v === 'albums' ? 'อัลบั้ม' : 'ศิลปิน'))); } renderResults(); }
+
+  /** สุ่มเพลงทั้งหมดของศิลปิน (ทุกอัลบั้มที่มีเพลง) */
+  function playArtist(key) {
+    unlock(); primeAuth();
+    const ids = albums().filter(a => (norm(a.artist) || '—') === key).map(a => a.id);
+    if (!ids.length) return;
+    toast('กำลังเตรียมเพลง…', 'info');
+    const out = []; let left = ids.length;
+    ids.forEach(id => {
+      const a = M.index.records[id];
+      run().withSuccessHandler(res => {
+        ((res && res.tracks) || []).forEach((t, i) => out.push(Object.assign({}, t, { i: i, recordId: id, artist: a.artist, album: a.album, image: a.image })));
+        if (--left === 0 && out.length) {
+          for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+          playQueue(out, 0);
+        }
+      }).withFailureHandler(() => { --left; }).getTracks(id, S.token);
+    });
+  }
+
   function renderPage() {
     const root = document.getElementById('music-root');
     const list = albums();
-    const total = list.reduce((s, a) => s + (a.tracks || 0), 0);
     const noClient = !clientId()
       ? (isAdmin() ? setupCard() : '<div class="wl-box" style="margin-bottom:14px;padding:12px;border-radius:10px;background:var(--surface2);font-size:13px">ยังไม่ได้ตั้งค่าการเชื่อม Google Drive — ติดต่อ Admin</div>')
       : '';
-    root.innerHTML = header() + noClient + (list.length
-      ? `<div style="font-size:12px;color:var(--subtext);margin-bottom:14px">${fmt(list.length)} อัลบั้ม · ${fmt(total)} เพลง${isAdmin() ? rootNote() : ''}${!isAdmin() ? ' · ครั้งแรกที่กดเล่น Google จะถามสิทธิ์ — เลือกบัญชี Google ที่ได้รับแชร์โฟลเดอร์เพลง' : ''}</div>
-         <div class="mus-grid">${list.map(a => `
-          <div class="mus-al" onclick="Music.openAlbum('${esc(a.id)}')">
-            <div class="im">${a.image ? `<img src="${esc(a.image)}" loading="lazy" alt="">` : '🎵'}<div class="pl" title="เล่นทั้งอัลบั้ม" onclick="event.stopPropagation();Music.playAlbum('${esc(a.id)}')">▶</div></div>
-            <div class="t">${esc(a.album || a.id)}</div><div class="a">${esc(a.artist || '')} · ${a.tracks} เพลง</div>
-          </div>`).join('')}</div>`
-      : !isAdmin() ? '<div style="padding:40px 20px;text-align:center;color:var(--subtext)">ยังไม่มีไฟล์เพลงในคลัง</div>'
+    if (!list.length) {
+      root.innerHTML = header() + noClient + (!isAdmin() ? '<div style="padding:40px 20px;text-align:center;color:var(--subtext)">ยังไม่มีไฟล์เพลงในคลัง</div>'
       : `<div style="padding:40px 20px;text-align:center;color:var(--subtext);line-height:1.9">
           ยังไม่มีไฟล์เพลงในคลัง<br>
           วิธีเพิ่ม: เปิดรายละเอียดแผ่น → <b>📁 สร้างโฟลเดอร์เพลง</b> → ลากไฟล์ใส่ใน Drive<br>
           หรือสร้างโฟลเดอร์เองใน "${esc((M.index && M.index.rootName) || 'Vee Discography Music')}" โดยตั้งชื่อขึ้นต้นด้วยรหัสแผ่น เช่น <b>VN00012 - ศิลปิน - อัลบั้ม</b> แล้วกด 🔄 สแกนคลังเพลง</div>`);
+      return;
+    }
+    root.innerHTML = header() + noClient + toolbar() + '<div id="mus-results"></div>';
+    renderResults();
   }
 
-  function playAlbum(id) {
+  function playAlbum(id, start) {
     unlock(); primeAuth();
     const a = M.index && M.index.records[id];
     run().withSuccessHandler(res => {
       const tracks = (res && res.tracks) || [];
       if (!tracks.length) { toast('อัลบั้มนี้ยังไม่มีไฟล์เพลง', 'error'); return; }
-      playQueue(tracks.map((t, i) => Object.assign({}, t, { i: i, recordId: id, artist: a && a.artist, album: a && a.album, image: a && a.image })), 0);
+      playQueue(tracks.map((t, i) => Object.assign({}, t, { i: i, recordId: id, artist: a && a.artist, album: a && a.album, image: a && a.image })), Math.min(start || 0, tracks.length - 1));
     }).withFailureHandler(handleErr).getTracks(id, S.token);
   }
 
@@ -657,6 +776,6 @@
     }, () => { if (nav && !isAdmin()) nav.style.display = 'none'; });
   }
 
-  window.Music = { onLogin, loadPage, renderInDetail, playDetail, playAlbum, createFolder, scan, shuffle, setQuality, saveClientId, signOutGoogle, setRoot, openAlbum, openQueue, playList, shuffleList, renderTrackPanel,
+  window.Music = { onLogin, loadPage, renderInDetail, playDetail, playAlbum, createFolder, scan, shuffle, setQuality, saveClientId, signOutGoogle, setRoot, setQ, setF, playArtist, openAlbum, openQueue, playList, shuffleList, renderTrackPanel,
     has, refreshBadges, next, prev, toggle, stop, openCurrent, _rec: null };
 })();
