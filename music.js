@@ -557,7 +557,7 @@
   function albums() {
     const rec = (M.index && M.index.records) || {};
     return Object.keys(rec).map(id => Object.assign({ id: id }, rec[id]))
-      .sort((a, b) => String(a.artist || '').localeCompare(String(b.artist || ''), 'th') || String(a.album || '').localeCompare(String(b.album || ''), 'th'));
+      .sort((a, b) => ((a.rank == null ? 1e9 : a.rank) - (b.rank == null ? 1e9 : b.rank)) || String(a.artist || '').localeCompare(String(b.artist || ''), 'th'));
   }
 
   function setupCard() {
@@ -591,7 +591,7 @@
 
   // ── ตัวกรอง/ค้นหา/มุมมอง (จำค่าไว้ในเครื่อง) ─────────────────────────
   const F_KEY = 'vee_mus_filter';
-  M.f = (() => { try { return Object.assign({ q: '', view: 'albums', type: 'all', sort: 'artist' }, JSON.parse(localStorage.getItem(F_KEY) || '{}'), { q: '' }); } catch (e) { return { q: '', view: 'albums', type: 'all', sort: 'artist' }; } })();
+  M.f = (() => { try { return Object.assign({ q: '', view: 'albums', type: 'all', sort: 'catalog' }, JSON.parse(localStorage.getItem(F_KEY) || '{}'), { q: '' }); } catch (e) { return { q: '', view: 'albums', type: 'all', sort: 'catalog' }; } })();
   function saveF() { try { const { view, type, sort } = M.f; localStorage.setItem(F_KEY, JSON.stringify({ view, type, sort })); } catch (e) {} }
   const norm = x => String(x == null ? '' : x).toLowerCase().normalize('NFC').replace(/\s+/g, ' ').trim();
   const cmpTh = (a, b) => String(a || '').localeCompare(String(b || ''), 'th', { numeric: true, sensitivity: 'base' });
@@ -608,12 +608,14 @@
         return hitMeta || hitSong;
       });
     }
+    const rk = x => (x.rank == null ? 1e9 : x.rank);
     const by = {
-      artist : (a, b) => cmpTh(a.artist, b.artist) || cmpTh(a.album, b.album),
+      catalog: (a, b) => rk(a) - rk(b) || cmpTh(a.artist, b.artist),                 // เหมือนหน้า Catalog: ศิลปิน → ลำดับอัลบั้มที่จัดไว้ → ปีที่ออก
+      artist : (a, b) => cmpTh(a.artist, b.artist) || rk(a) - rk(b) || cmpTh(a.album, b.album),
       album  : (a, b) => cmpTh(a.album, b.album) || cmpTh(a.artist, b.artist),
       recent : (a, b) => String(b.updated || '').localeCompare(String(a.updated || '')) || cmpTh(a.artist, b.artist),
       tracks : (a, b) => (b.tracks || 0) - (a.tracks || 0) || cmpTh(a.artist, b.artist),
-    }[M.f.sort] || ((a, b) => cmpTh(a.artist, b.artist));
+    }[M.f.sort] || ((a, b) => rk(a) - rk(b));
     list.sort(by);
     return { list: list, songs: songs.slice(0, 60) };
   }
@@ -621,7 +623,7 @@
   function albumCard(a) {
     return `<div class="mus-al" onclick="Music.openAlbum('${esc(a.id)}')">
       <div class="im">${a.image ? `<img src="${esc(a.image)}" loading="lazy" alt="">` : '🎵'}<div class="pl" title="เล่นทั้งอัลบั้ม" onclick="event.stopPropagation();Music.playAlbum('${esc(a.id)}')">▶</div></div>
-      <div class="t">${esc(a.album || a.id)}</div><div class="a">${esc(a.artist || '')} · ${a.tracks} เพลง${a.type ? ' · ' + esc(a.type) : ''}</div>
+      <div class="t">${esc(a.album || a.id)}</div><div class="a">${esc(a.artist || '')}${a.year ? ' · ' + esc(a.year) : ''} · ${a.tracks} เพลง${a.type ? ' · ' + esc(a.type) : ''}</div>
     </div>`;
   }
 
@@ -636,6 +638,7 @@
         <option value="CD" ${f.type === 'CD' ? 'selected' : ''}>CD</option>
       </select>
       <select onchange="Music.setF('sort',this.value)" title="เรียงตาม">
+        <option value="catalog" ${f.sort === 'catalog' ? 'selected' : ''}>เรียง: ตาม Catalog (ลำดับอัลบั้มจริง)</option>
         <option value="artist" ${f.sort === 'artist' ? 'selected' : ''}>เรียง: ศิลปิน ก–ฮ / A–Z</option>
         <option value="album" ${f.sort === 'album' ? 'selected' : ''}>เรียง: ชื่ออัลบั้ม</option>
         <option value="recent" ${f.sort === 'recent' ? 'selected' : ''}>เรียง: เพิ่มเพลงล่าสุด</option>
@@ -663,7 +666,8 @@
     } else if (M.f.view === 'artists') {
       const groups = new Map();
       list.forEach(a => { const k = norm(a.artist) || '—'; if (!groups.has(k)) groups.set(k, { name: a.artist || '—', items: [] }); groups.get(k).items.push(a); });
-      const keys = [...groups.keys()].sort((x, y) => cmpTh(groups.get(x).name, groups.get(y).name));
+      // catalog: ลำดับกลุ่มตามที่เรียงมาแล้ว (อังกฤษก่อนไทย เหมือน Catalog) · แบบอื่น: เรียงชื่อศิลปิน
+      const keys = M.f.sort === 'catalog' ? [...groups.keys()] : [...groups.keys()].sort((x, y) => cmpTh(groups.get(x).name, groups.get(y).name));
       html += keys.map(k => { const g = groups.get(k); const n = g.items.reduce((s, a) => s + (a.tracks || 0), 0);
         return `<div class="mus-artist">
           <div class="mus-ah"><span class="nm">${esc(g.name)}</span><span class="ct">${g.items.length} อัลบั้ม · ${n} เพลง</span>
