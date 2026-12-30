@@ -2480,37 +2480,51 @@ function doInstall() {
 
 function dismissInstall() {
   sessionStorage.setItem('vee_install_dismissed', '1');
+  try { localStorage.setItem('vee_install_dismissed_at', String(Date.now())); } catch (e) {}   // กด ✕ แล้วพัก 3 วัน
   hideInstallBanner_();
 }
 
-// iOS Safari: ไม่มี beforeinstallprompt → แสดงคำแนะนำแทน
-window.addEventListener('load', () => {
-  // ตรวจ iOS/iPadOS — iPad รุ่นใหม่ (iPadOS 13+) รายงานตัวเป็น "Macintosh"
-  // จึงต้องเช็ค touch support เพิ่ม เพื่อแยก iPad ออกจาก Mac จริง
+// ── iPhone / iPad: ไม่มี beforeinstallprompt → แสดงวิธีติดตั้งเอง ──────────────
+// - เปิดจาก LINE → สั่งเปิดใน Safari อัตโนมัติ (LINE รองรับ ?openExternalBrowser=1)
+// - เบราว์เซอร์ในแอปอื่น (Facebook / Messenger / Instagram) → บอกให้เปิดใน Safari
+// - Safari และ Chrome/Edge/Firefox บน iOS 16.4+ → บอกวิธี "เพิ่มไปยังหน้าจอโฮม"
+(function iosInstallHint_() {
   const ua = navigator.userAgent;
-  const isIOSDevice = /iphone|ipad|ipod/i.test(ua);
-  const isIPadOS = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;  // iPad ที่ปลอมเป็น Mac
-  const isIOS = isIOSDevice || isIPadOS;
-  // บน iOS ทุกเบราว์เซอร์ใช้ WebKit → "เพิ่มหน้าจอโฮม" ได้เฉพาะ Safari
-  const isSafari = /safari/i.test(ua) && !/crios|fxios|edgios/i.test(ua);
+  const isIOS = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!isIOS || isStandalone_()) return;
 
-  if (isIOS && isSafari && !isStandalone_() && !sessionStorage.getItem('vee_install_dismissed')) {
-    setTimeout(() => {
-      let banner = document.getElementById('install-banner');
-      if (banner) return;
-      banner = document.createElement('div');
-      banner.id = 'install-banner';
-      banner.style.cssText = 'position:fixed;bottom:16px;left:16px;right:16px;max-width:420px;margin:0 auto;background:var(--surface2);border:1px solid var(--accent);border-radius:12px;padding:14px 16px;display:flex;align-items:center;gap:12px;z-index:9999;box-shadow:0 8px 30px rgba(0,0,0,.4)';
-      banner.innerHTML = `
-        <div style="font-size:24px">📱</div>
-        <div style="flex:1;font-size:12px;line-height:1.5">
-          ติดตั้งแอป: กดปุ่ม <strong>แชร์</strong> ⎋ แล้วเลือก<br><strong>"เพิ่มไปยังหน้าจอโฮม"</strong>
-        </div>
-        <button class="btn btn-ghost btn-sm" onclick="dismissInstall()">✕</button>`;
-      document.body.appendChild(banner);
-    }, 2500);
+  const isLine = /\bLine\//i.test(ua);
+  const inApp  = isLine || /FBAN|FBAV|FB_IAB|Instagram|Messenger|MicroMessenger|TikTok/i.test(ua);
+  if (isLine && !/[?&]openExternalBrowser=1/.test(location.search)) {
+    const u = new URL(location.href); u.searchParams.set('openExternalBrowser', '1');
+    location.replace(u.toString());
+    return;
   }
-});
+  let dismissedAt = 0;
+  try { dismissedAt = Number(localStorage.getItem('vee_install_dismissed_at') || 0); } catch (e) {}
+  if (sessionStorage.getItem('vee_install_dismissed') || Date.now() - dismissedAt < 3 * 86400000) return;
+
+  const otherBrowser = /crios|fxios|edgios/i.test(ua);
+  const msg = inApp
+    ? 'เปิดลิงก์นี้ใน <strong>Safari</strong> ก่อน (เมนู ⋯ → "เปิดในเบราว์เซอร์" / Open in Safari) แล้วจึงติดตั้งแอปได้'
+    : otherBrowser
+      ? 'ติดตั้งแอป: กดปุ่ม <strong>แชร์</strong> ⎋ ที่แถบที่อยู่ แล้วเลือก <strong>"เพิ่มไปยังหน้าจอโฮม"</strong><br><span style="color:var(--subtext)">(ถ้าไม่มีเมนูนี้ ให้เปิดใน Safari)</span>'
+      : 'ติดตั้งแอป: กดปุ่ม <strong>แชร์</strong> ⎋ ด้านล่าง แล้วเลือก<br><strong>"เพิ่มไปยังหน้าจอโฮม"</strong>';
+
+  const show = () => setTimeout(() => {
+    if (document.getElementById('install-banner')) return;
+    const banner = document.createElement('div');
+    banner.id = 'install-banner';
+    banner.style.cssText = 'position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));left:16px;right:16px;max-width:420px;margin:0 auto;background:var(--surface2);border:1px solid var(--accent);border-radius:12px;padding:14px 16px;display:flex;align-items:center;gap:12px;z-index:99990;box-shadow:0 8px 30px rgba(0,0,0,.4)';
+    banner.innerHTML = `
+      <div style="font-size:24px">📱</div>
+      <div style="flex:1;font-size:12px;line-height:1.5">${msg}</div>
+      <button class="btn btn-ghost btn-sm" onclick="dismissInstall()">✕</button>`;
+    document.body.appendChild(banner);
+  }, 1500);
+  // ไม่ต้องรอรูปปกโหลดครบ (load) — ขึ้นทันทีที่หน้าเว็บพร้อม
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show); else show();
+})();
 
 document.querySelectorAll('.modal-backdrop').forEach(bd => {
   bd.addEventListener('click', e => { if(e.target===bd) bd.classList.remove('open'); });
