@@ -592,7 +592,7 @@
   // ── ตัวกรอง/ค้นหา/มุมมอง (จำค่าไว้ในเครื่อง) ─────────────────────────
   const F_KEY = 'vee_mus_filter';
   M.f = (() => { try { return (f => (f.sv !== 2 && (f.sort = 'catalog', f.sv = 2), f))(Object.assign({ q: '', view: 'albums', type: 'all', sort: 'catalog' }, JSON.parse(localStorage.getItem(F_KEY) || '{}'), { q: '' })); } catch (e) { return { q: '', view: 'albums', type: 'all', sort: 'catalog' }; } })();
-  function saveF() { try { const { view, type, sort } = M.f; localStorage.setItem(F_KEY, JSON.stringify({ view, type, sort })); } catch (e) {} }
+  function saveF() { try { const { view, type, sort } = M.f; localStorage.setItem(F_KEY, JSON.stringify({ view, type, sort, sv: 2 })); } catch (e) {} }
   const norm = x => String(x == null ? '' : x).toLowerCase().normalize('NFC').replace(/\s+/g, ' ').trim();
   const cmpTh = (a, b) => String(a || '').localeCompare(String(b || ''), 'th', { numeric: true, sensitivity: 'base' });
 
