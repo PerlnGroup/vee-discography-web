@@ -216,6 +216,7 @@
   /** เรียกตอน "แตะ" (ก่อน await ใด ๆ) เพื่อให้ป๊อปอัป Google ไม่โดนบล็อก */
   function primeAuth() {
     if (M.tok && Date.now() < M.tokExp) return;
+    if (navigator.onLine === false) return;      // ออฟไลน์: เล่นจากที่เก็บในเครื่อง ไม่ต้องขอสิทธิ์
     const tc = tokenClient();
     if (!tc) return;
     // รอค้างนานเกิน 8 วิ (ป๊อปอัปหายไป/ถูกบล็อก) → แตะใหม่ให้ขอสิทธิ์ใหม่ได้ ไม่ค้างตลอดไป
@@ -410,7 +411,9 @@
   const cur = () => M.queue[M.idx];
 
   function playQueue(tracks, start) {
-    unlock(); primeAuth();
+    unlock();
+    const f0 = tracks[start || 0] && pickFile(tracks[start || 0]);
+    if (!(f0 && M.off.has(f0.id))) primeAuth();   // เพลงแรกอยู่ในเครื่องแล้ว → ยังไม่ต้องขอสิทธิ์
     M.queue = tracks;
     M.idx = -1;
     loadIdx(start || 0);
