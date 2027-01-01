@@ -405,7 +405,8 @@
     const ty = e.detail && e.detail.type;
     if (ty === 'index' || ty === 'index-failed') {
       setNav();
-      if (ls(AUTO_KEY, '0') === '1' && !C.open && !C.autoDone && (ty === 'index' || Object.keys(A().offMeta()).length)) { C.autoDone = true; open(); }
+      const carParam = /[?&]car=1\b/.test(location.search);   // เปิดจากแอป .apk บนจอรถ → เข้าโหมด Car ทันที
+      if ((carParam || ls(AUTO_KEY, '0') === '1') && !C.open && !C.autoDone && (ty === 'index' || Object.keys(A().offMeta()).length)) { C.autoDone = true; open(); }
       if (C.open) { renderNP(); renderBody(); }
       return;
     }
