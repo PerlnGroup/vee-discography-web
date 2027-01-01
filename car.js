@@ -165,11 +165,11 @@
   async function startRadio() {
     A().unlock(); if (online()) A().primeAuth();    // เรียกตอนแตะ (ก่อน await)
     if (!buildRadio()) { toast(C.radio && C.radio.offOnly ? 'ยังไม่มีอัลบั้มที่โหลดเก็บไว้ในเครื่อง' : 'ยังไม่มีเพลงในคลัง', 'info'); return; }
-    C.radioMode = true;
-    renderNP(true);
+    C.radioMode = false;
+    if (M().idx < 0) renderNP(true);
     const first = await resolveNext();
-    if (!first) { toast('หาเพลงที่เล่นได้ไม่เจอ', 'error'); C.radioMode = false; renderNP(); return; }
-    C.radioQueue = [first];
+    if (!first) { toast('หาเพลงที่เล่นได้ไม่เจอ', 'error'); renderNP(); return; }
+    C.radioQueue = [first]; C.radioMode = true;
     A().playQueue(C.radioQueue, 0);
     fill();
     C.tab = 'radio'; renderTabs(); renderBody();
@@ -420,6 +420,7 @@
   window.addEventListener('offline', () => { if (C.open) { renderNP(); renderBody(); } });
 
   window.Car = {
+    _C: C,
     open: open, close: () => close(false),
     tab: t => { C.tab = t; C.limit = 60; renderTabs(); renderBody(); document.getElementById('car-body').scrollTop = 0; },
     radio: startRadio, play: playAlbum, download: download, remove: remove,
