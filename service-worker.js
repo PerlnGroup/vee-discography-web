@@ -3,7 +3,7 @@
  *  ทำให้ติดตั้งเป็น PWA ได้ + cache หน้าเว็บสำหรับเปิดเร็ว/ออฟไลน์
  * ═══════════════════════════════════════════════════════════════ */
 
-const CACHE_NAME = 'vee-discography-v37';
+const CACHE_NAME = 'vee-discography-v38';
 
 // ไฟล์ที่ cache ไว้ (app shell)
 const APP_SHELL = [
@@ -27,7 +27,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))
+      Promise.all(keys.filter(k => k !== CACHE_NAME && k.startsWith('vee-discography')).map(k => caches.delete(k)))  // ไม่ลบเพลงที่เก็บไว้ในเครื่อง (vee-music-*)
     ).then(() => self.clients.claim())
   );
 });

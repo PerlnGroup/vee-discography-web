@@ -525,7 +525,8 @@ body.mp-on #toast-container { bottom: calc(var(--mp-h, 88px) + 12px); }
 <script src="crate.js?v=3"></script>
 <script src="quick-login.js?v=1"></script>
 <script src="wishlist.js?v=1"></script>
-<script src="music.js?v=16"></script>
+<script src="music.js?v=17"></script>
+<script src="car.js?v=1"></script>
 <script defer src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 </head>
@@ -599,6 +600,7 @@ body.mp-on #toast-container { bottom: calc(var(--mp-h, 88px) + 12px); }
       <button class="nav-item"        onclick="navigate('crate')"    ><span class="icon">🗃️</span> Crate Digging</button>
       <button class="nav-item"        onclick="navigate('wishlist')" ><span class="icon">🎯</span> Wishlist</button>
       <button class="nav-item" id="nav-music" style="display:none" onclick="navigate('music')"><span class="icon">🎧</span> คลังเพลง</button>
+      <button class="nav-item" id="nav-car" style="display:none" onclick="document.getElementById('sidebar').classList.remove('open');Car.open()"><span class="icon">🚗</span> โหมด Car</button>
       <button class="nav-item"        onclick="navigate('add')"      ><span class="icon">➕</span> เพิ่มแผ่น</button>
       <button class="nav-item"        onclick="navigate('security')" ><span class="icon">🔐</span> เข้าสู่ระบบด่วน</button>
       <div class="nav-label" style="margin-top:8px">Admin</div>
@@ -1165,7 +1167,8 @@ function togglePin() {
 function doLogout() {
   if (!confirm('ออกจากระบบ?')) return;
   google.script.run.logout(S.token);
-  if (window.Music) Music.stop();
+  if (window.Car && document.body.classList.contains('car-on')) Car.close();
+  if (window.Music) { Music.stop(); if (Music.api) Music.api.clearTok(); }
   showStart();
 }
 

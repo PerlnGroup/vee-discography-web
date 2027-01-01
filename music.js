@@ -112,7 +112,11 @@
     audio.addEventListener('pause', () => setPlayIcon(false));
     // เสียงเงียบที่ใช้ปลดล็อกการเล่น (data:) จบเร็วมาก — ต้องไม่นับเป็น "เพลงจบ" ไม่งั้นจะข้ามเพลงระหว่างรอโหลด/รอสิทธิ์ Google
     audio.addEventListener('ended', () => { if (!audio.src || audio.src.startsWith('data:') || M.loadingId) return; next(true); });
-    audio.addEventListener('error', () => { if (M.idx >= 0 && audio.src && !audio.src.startsWith('data:')) { toast('เล่นไฟล์นี้ไม่ได้ (เบราว์เซอร์อาจไม่รองรับไฟล์ชนิดนี้) — ข้ามไปเพลงถัดไป', 'error'); setTimeout(() => next(true), 1200); } });
+    audio.addEventListener('playing', () => { M.streamTry = null; });
+    audio.addEventListener('error', () => {
+      // สตรีมตรงจาก Drive ไม่ได้ (เช่น สิทธิ์หมดอายุ/เบราว์เซอร์ไม่รองรับ) → กลับไปโหลดทั้งไฟล์แบบเดิม
+      if (M.streamTry && audio.src.indexOf('access_token=') > 0) { M.streamTry = null; M.noStream = true; loadIdx(M.idx); return; }
+      if (M.idx >= 0 && audio.src && !audio.src.startsWith('data:')) { toast('เล่นไฟล์นี้ไม่ได้ (เบราว์เซอร์อาจไม่รองรับไฟล์ชนิดนี้) — ข้ามไปเพลงถัดไป', 'error'); setTimeout(() => next(true), 1200); } });
     const seek = document.getElementById('mp-seek');
     seek.addEventListener('input', () => { if (audio.duration) audio.currentTime = seek.value / 1000 * audio.duration; });
     if ('mediaSession' in navigator) {
@@ -125,12 +129,15 @@
     }
   }
 
-  function setPlayIcon(p) { const b = document.getElementById('mp-play'); if (b) b.textContent = p ? '⏸' : '▶️'; }
+  // แจ้งหน้าจออื่น (เช่น โหมด Car) ว่าสถานะเครื่องเล่นเปลี่ยน
+  function emit(type) { try { document.dispatchEvent(new CustomEvent('vee-music', { detail: { type: type } })); } catch (e) {} }
+  function setPlayIcon(p) { const b = document.getElementById('mp-play'); if (b) b.textContent = p ? '⏸' : '▶️'; emit('state'); }
   function onTime() {
     const d = audio.duration || 0, c = audio.currentTime || 0;
     document.getElementById('mp-cur').textContent = mmss(c);
     document.getElementById('mp-dur').textContent = mmss(d);
     document.getElementById('mp-seek').value = d ? Math.round(c / d * 1000) : 0;
+    emit('time');
     if ('mediaSession' in navigator && d && navigator.mediaSession.setPositionState) {
       try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(c, d), playbackRate: 1 }); } catch (e) {}
     }
@@ -194,6 +201,7 @@
       callback: r => {
         if (r && r.access_token) {
           M.tok = r.access_token; M.tokExp = Date.now() + ((Number(r.expires_in) || 3600) - 120) * 1000;
+          saveTok();
           settleAuth(null, M.tok);
         } else settleAuth(new Error('Google ไม่อนุญาต' + (r && r.error ? ' (' + r.error + ')' : '')));
       },
@@ -216,6 +224,13 @@
     }
   }
 
+  /** ต่ออายุสิทธิ์ก่อนหมด (เรียกตอนผู้ใช้แตะเท่านั้น) */
+  function renewAuth() {
+    const tc = tokenClient(); if (!tc) return;
+    if (M.authWait.length && Date.now() - (M.authAt || 0) < 8000) return;
+    M.authWait.push({ res: () => {}, rej: () => {} }); M.authAt = Date.now(); tc.requestAccessToken();
+  }
+
   function getToken(force) {
     if (force) { M.tok = null; M.tokExp = 0; }
     if (M.tok && Date.now() < M.tokExp) return Promise.resolve(M.tok);
@@ -227,9 +242,21 @@
     }));
   }
 
+  // จำสิทธิ์ Google ไว้ในเครื่องนี้จนหมดอายุ (~1 ชม.) → ปิด/เปิดแอปใหม่ไม่ต้องขอซ้ำ
+  const TOK_KEY = 'vee_gtok';
+  function saveTok() { try { localStorage.setItem(TOK_KEY, JSON.stringify({ t: M.tok, e: M.tokExp, u: (S.user && S.user.email) || '' })); } catch (e) {} }
+  function restoreTok() {
+    try {
+      const o = JSON.parse(localStorage.getItem(TOK_KEY) || 'null');
+      if (o && o.t && o.e > Date.now() + 60000 && o.u === ((S.user && S.user.email) || '')) { M.tok = o.t; M.tokExp = o.e; }
+    } catch (e) {}
+  }
+  function clearTok() { M.tok = null; M.tokExp = 0; try { localStorage.removeItem(TOK_KEY); } catch (e) {} }
+  const tokLeft = () => (M.tok ? M.tokExp - Date.now() : 0);
+
   function signOutGoogle() {
     if (M.tok && gis()) gis().revoke(M.tok, () => {});
-    M.tok = null; M.tokExp = 0;
+    clearTok();
     toast('ยกเลิกสิทธิ์อ่าน Drive แล้ว — ครั้งหน้าจะถามใหม่', 'info');
   }
 
@@ -255,8 +282,112 @@
     return new Blob(parts, { type: r.headers.get('content-type') || '' });
   }
 
+  // ── เพลงที่เก็บในเครื่อง (Cache API) ─────────────────────────────
+  const OFF_CACHE = 'vee-music-offline', TMP_CACHE = 'vee-music-buffer', OFF_KEY = 'vee_offline';
+  const offKey = id => new URL('__music/' + encodeURIComponent(id), location.href).href;
+  function offMeta() { try { return JSON.parse(localStorage.getItem(OFF_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function setOffMeta(m) { try { localStorage.setItem(OFF_KEY, JSON.stringify(m)); } catch (e) {} }
+  function offFiles() { const s = new Set(); const m = offMeta(); Object.keys(m).forEach(a => (m[a].files || []).forEach(f => s.add(f))); return s; }
+  M.off = offFiles();
+  const hasCaches = () => typeof caches !== 'undefined';
+  async function cachedBlobUrl(fileId) {
+    if (!hasCaches()) return null;
+    for (const name of [OFF_CACHE, TMP_CACHE]) {
+      if (name === OFF_CACHE && !M.off.has(fileId)) continue;
+      const c = await caches.open(name); const r = await c.match(offKey(fileId));
+      if (r) { const u = URL.createObjectURL(await r.blob()); rememberBlob(fileId, u); return u; }
+    }
+    return null;
+  }
+  function rememberBlob(fileId, u) {
+    M.blobs.set(fileId, u);
+    while (M.blobs.size > 3) {
+      const k = M.blobs.keys().next().value;
+      if (cur() && pickFile(cur()).id === k) break;
+      URL.revokeObjectURL(M.blobs.get(k)); M.blobs.delete(k);
+    }
+  }
+  async function driveFetch(fileId, onPct) {
+    let tok = await getToken();
+    const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?alt=media&supportsAllDrives=true';
+    let r = await fetch(url, { headers: { Authorization: 'Bearer ' + tok } });
+    if (r.status === 401) { tok = await getToken(true); r = await fetch(url, { headers: { Authorization: 'Bearer ' + tok } }); }
+    if (!r.ok) throw new Error('ดึงไฟล์จาก Drive ไม่ได้ (HTTP ' + r.status + ')');
+    const total = Number(r.headers.get('content-length')) || 0;
+    if (!onPct || !r.body || !r.body.getReader) return r.blob();
+    const reader = r.body.getReader(); const parts = []; let got = 0;
+    for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); got += value.length; onPct(got, total); }
+    return new Blob(parts, { type: r.headers.get('content-type') || 'audio/flac' });
+  }
+  async function putCache(name, fileId, blob) {
+    const c = await caches.open(name);
+    await c.put(offKey(fileId), new Response(blob, { headers: { 'Content-Type': blob.type || 'audio/flac', 'Content-Length': String(blob.size) } }));
+  }
+  /** โหลดเพลงถัด ๆ ไปเก็บไว้ล่วงหน้า (ก่อนสิทธิ์ Google หมดอายุ) */
+  async function bufferAhead(n) {
+    if (!hasCaches() || M.buffering) return;
+    M.buffering = true;
+    try {
+      const c = await caches.open(TMP_CACHE);
+      for (let k = 1; k <= n; k++) {
+        const t = M.queue[M.idx + k]; if (!t) break;
+        const f = pickFile(t); if (!f || M.off.has(f.id) || await c.match(offKey(f.id))) continue;
+        if (!(M.tok && Date.now() < M.tokExp)) break;
+        await putCache(TMP_CACHE, f.id, await driveFetch(f.id));
+      }
+    } catch (e) {} finally { M.buffering = false; }
+  }
+  async function clearBuffer() { try { if (hasCaches()) await caches.delete(TMP_CACHE); } catch (e) {} }
+
+  /** โหลดทั้งอัลบั้มเก็บในเครื่อง */
+  async function downloadAlbum(id, onProgress) {
+    if (!hasCaches()) throw new Error('เบราว์เซอร์นี้เก็บไฟล์ในเครื่องไม่ได้');
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+    const q = await tracksOf(id);
+    if (!q.length) throw new Error('อัลบั้มนี้ไม่มีไฟล์เพลง');
+    const a = (M.index && M.index.records[id]) || {};
+    const totalBytes = q.reduce((s, t) => s + ((pickFile(t) || {}).size || 0), 0);
+    let doneBytes = 0; const files = [];
+    for (let i = 0; i < q.length; i++) {
+      const f = pickFile(q[i]); if (!f) continue;
+      const c = await caches.open(OFF_CACHE);
+      if (!(await c.match(offKey(f.id)))) {
+        const blob = await driveFetch(f.id, got => onProgress && onProgress({ i: i, n: q.length, pct: totalBytes ? Math.min(99, Math.floor((doneBytes + got) / totalBytes * 100)) : 0 }));
+        await putCache(OFF_CACHE, f.id, blob);
+      }
+      doneBytes += f.size || 0; files.push(f.id); M.off.add(f.id);
+      if (onProgress) onProgress({ i: i + 1, n: q.length, pct: totalBytes ? Math.floor(doneBytes / totalBytes * 100) : 0 });
+    }
+    const m = offMeta();
+    m[id] = { artist: a.artist || '', album: a.album || '', image: a.image || '', year: a.year || '', rank: a.rank, bytes: totalBytes, at: Date.now(), files: files,
+      tracks: q.map(t => ({ title: t.title, no: t.no, disc: t.disc, lossless: t.lossless, lossy: t.lossy })) };
+    setOffMeta(m);
+    emit('offline');
+  }
+  async function removeAlbum(id) {
+    const m = offMeta(); const a = m[id]; if (!a) return;
+    delete m[id]; setOffMeta(m);
+    const keep = offFiles();
+    if (hasCaches()) { const c = await caches.open(OFF_CACHE); for (const f of a.files || []) if (!keep.has(f)) await c.delete(offKey(f)); }
+    M.off = keep; emit('offline');
+  }
+
+  /** รายชื่อเพลงของอัลบั้ม (ออนไลน์: ถาม backend แล้วจำไว้ · ออฟไลน์: ใช้ที่เก็บไว้) → Promise */
+  function tracksOf(id) {
+    if (M.tcache[id]) return Promise.resolve(M.tcache[id]);
+    const om = offMeta()[id];
+    const mk = (list, a) => list.map((t, i) => Object.assign({}, t, { i: i, recordId: id, artist: a.artist, album: a.album, image: a.image }));
+    if (om && (!navigator.onLine || !M.index)) return Promise.resolve(M.tcache[id] = mk(om.tracks, om));
+    return new Promise((res, rej) => {
+      const a = (M.index && M.index.records[id]) || om || {};
+      run().withSuccessHandler(r => res(M.tcache[id] = mk((r && r.tracks) || [], a)))
+        .withFailureHandler(err => (om ? res(M.tcache[id] = mk(om.tracks, om)) : rej(err))).getTracks(id, S.token);
+    });
+  }
+
   async function fetchBlobUrl(fileId) {
     if (M.blobs.has(fileId)) return M.blobs.get(fileId);
+    const cu = await cachedBlobUrl(fileId); if (cu) return cu;
     if (!(M.tok && Date.now() < M.tokExp)) {
       setLoadStatus(fileId, 'auth');
       // ถ้ารอนานแล้วยังไม่ได้สิทธิ์ → บอกวิธีแก้ (หน้าต่าง Google อาจเปิดเป็นแท็บใหม่หรือถูกบล็อก)
@@ -271,13 +402,7 @@
     if (r.status === 401) { tok = await getToken(true); r = await fetch(url, { headers: { Authorization: 'Bearer ' + tok } }); }
     if (!r.ok) throw new Error('ดึงไฟล์จาก Drive ไม่ได้ (HTTP ' + r.status + ')');
     const u = URL.createObjectURL(await readWithProgress(r, fileId));
-    M.blobs.set(fileId, u);
-    // เก็บแคชไว้แค่เพลงปัจจุบัน + ถัดไป + ก่อนหน้า
-    while (M.blobs.size > 3) {
-      const k = M.blobs.keys().next().value;
-      if (cur() && pickFile(cur()).id === k) break;
-      URL.revokeObjectURL(M.blobs.get(k)); M.blobs.delete(k);
-    }
+    rememberBlob(fileId, u);
     return u;
   }
 
@@ -299,14 +424,25 @@
     showBar(t, true);
     const myId = f.id; M.loadingId = myId;
     try {
-      const u = await fetchBlobUrl(f.id);
+      let streaming = false;
+      let u = M.blobs.get(f.id) || await cachedBlobUrl(f.id);
+      if (!u && !M.noStream && navigator.onLine !== false) {
+        // เล่นระหว่างดาวน์โหลด: ให้เครื่องเล่นดึงไฟล์จาก Drive เอง (เริ่มเล่นได้ทันที ไม่ต้องรอโหลดจบ)
+        if (!(M.tok && Date.now() < M.tokExp)) setLoadStatus(myId, 'auth');
+        const tok = await getToken();
+        if (M.loadingId !== myId) return;
+        u = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(f.id) + '?alt=media&supportsAllDrives=true&access_token=' + encodeURIComponent(tok);
+        M.streamTry = myId; streaming = true;
+      }
+      if (!u) u = await fetchBlobUrl(f.id);
       if (M.loadingId !== myId) return;          // ผู้ใช้กดเปลี่ยนเพลงระหว่างโหลด
       audio.src = u;
       M.loadingId = null;
       await audio.play().catch(e => { setPlayIcon(false); if (e && e.name === 'NotAllowedError') toast('แตะ ▶️ เพื่อเริ่มเล่น', 'info'); });
       showBar(t, false);
       markPlaying();
-      prefetch(i + 1);
+      if (!streaming) prefetch(i + 1);   // สตรีมได้แล้วไม่ต้องโหลดล่วงหน้า (ประหยัดเน็ต)
+      emit('started');
     } catch (e) {
       if (M.loadingId !== myId) return;
       showBar(t, false);
@@ -352,6 +488,7 @@
     document.getElementById('mp-cover').innerHTML = t.image ? `<img src="${esc(t.image)}" alt="">` : '🎵';
     document.getElementById('mp-title').textContent = (loading ? '⏳ ' : '') + t.title;
     document.getElementById('mp-sub').textContent = [t.artist, t.album].filter(Boolean).join(' · ') + `  (${M.idx + 1}/${M.queue.length})`;
+    emit('track');
     if ('mediaSession' in navigator && !loading) {
       try {
         navigator.mediaSession.metadata = new MediaMetadata({
@@ -804,6 +941,7 @@
   function onLogin() {
     const nav = document.getElementById('nav-music');
     M.allowed = false; M.index = null; M.tcache = {}; M.tok = null; M.tokenClient = null;
+    restoreTok();
     if (nav) nav.style.display = isAdmin() ? '' : 'none';
     if (isAdmin()) mount();
     // ทุกคนลองโหลด — ถ้าได้รับสิทธิ์ฟังเพลง เมนู 🎧 จะโผล่ขึ้นมา
@@ -811,9 +949,15 @@
       if (nav) nav.style.display = '';
       mount();
       if (ix && ix.clientId) loadGis().catch(() => {});
-    }, () => { if (nav && !isAdmin()) nav.style.display = 'none'; });
+      emit('index');
+    }, () => { if (nav && !isAdmin()) nav.style.display = 'none'; emit('index-failed'); });
   }
 
   window.Music = { onLogin, loadPage, renderInDetail, playDetail, playAlbum, createFolder, scan, shuffle, setQuality, saveClientId, signOutGoogle, setRoot, setQ, setF, playArtist, openAlbum, openQueue, playList, shuffleList, renderTrackPanel,
-    has, refreshBadges, next, prev, toggle, stop, openCurrent, _rec: null };
+    has, refreshBadges, next, prev, toggle, stop, openCurrent, _rec: null,
+    // สำหรับโหมด Car
+    api: { M: M, mount: mount, unlock: unlock, primeAuth: primeAuth, renewAuth: renewAuth, getToken: getToken, tokLeft: tokLeft, clearTok: clearTok,
+      playQueue: playQueue, loadIdx: loadIdx, tracksOf: tracksOf, pickFile: pickFile, canListen: canListen, clientId: clientId,
+      downloadAlbum: downloadAlbum, removeAlbum: removeAlbum, offMeta: offMeta, bufferAhead: bufferAhead, clearBuffer: clearBuffer,
+      audio: () => audio, mmss: mmss, loadIndex: loadIndex } };
 })();
