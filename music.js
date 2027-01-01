@@ -209,7 +209,11 @@
   function primeAuth() {
     if (M.tok && Date.now() < M.tokExp) return;
     const tc = tokenClient();
-    if (tc && !M.authWait.length) { M.authWait.push({ res: () => {}, rej: () => {} }); tc.requestAccessToken(); }
+    if (!tc) return;
+    // รอค้างนานเกิน 8 วิ (ป๊อปอัปหายไป/ถูกบล็อก) → แตะใหม่ให้ขอสิทธิ์ใหม่ได้ ไม่ค้างตลอดไป
+    if (!M.authWait.length || Date.now() - (M.authAt || 0) > 8000) {
+      M.authWait.push({ res: () => {}, rej: () => {} }); M.authAt = Date.now(); tc.requestAccessToken();
+    }
   }
 
   function getToken(force) {
@@ -219,7 +223,7 @@
     return loadGis().then(() => new Promise((res, rej) => {
       const first = !M.authWait.length;
       M.authWait.push({ res, rej });
-      if (first) { const tc = tokenClient(); if (tc) tc.requestAccessToken(); else settleAuth(new Error('ระบบ Google ยังไม่พร้อม — แตะ ▶️ อีกครั้ง')); }
+      if (first) { M.authAt = Date.now(); const tc = tokenClient(); if (tc) tc.requestAccessToken(); else settleAuth(new Error('ระบบ Google ยังไม่พร้อม — แตะ ▶️ อีกครั้ง')); }
     }));
   }
 
@@ -229,14 +233,44 @@
     toast('ยกเลิกสิทธิ์อ่าน Drive แล้ว — ครั้งหน้าจะถามใหม่', 'info');
   }
 
+  // สถานะระหว่างโหลดเพลงปัจจุบัน (แสดงบนแถบเล่น): 'auth' = รอสิทธิ์ Google, ตัวเลข = % ที่ดาวน์โหลดแล้ว
+  function setLoadStatus(fileId, st) {
+    if (M.loadingId !== fileId) return;
+    const el = document.getElementById('mp-title'); const t = cur();
+    if (!el || !t) return;
+    el.textContent = '⏳ ' + (st === 'auth' ? '(รอสิทธิ์ Google) ' : typeof st === 'number' ? st + '% ' : '') + t.title;
+  }
+
+  async function readWithProgress(r, fileId) {
+    const total = Number(r.headers.get('content-length')) || 0;
+    if (!r.body || !r.body.getReader) return r.blob();
+    const reader = r.body.getReader(); const parts = []; let got = 0, last = -1;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value); got += value.length;
+      const pct = total ? Math.min(99, Math.floor(got / total * 100)) : Math.floor(got / 1048576);
+      if (pct !== last) { last = pct; setLoadStatus(fileId, total ? pct : undefined); if (!total) { const el = document.getElementById('mp-title'); if (el && M.loadingId === fileId && cur()) el.textContent = '⏳ ' + pct + ' MB ' + cur().title; } }
+    }
+    return new Blob(parts, { type: r.headers.get('content-type') || '' });
+  }
+
   async function fetchBlobUrl(fileId) {
     if (M.blobs.has(fileId)) return M.blobs.get(fileId);
+    if (!(M.tok && Date.now() < M.tokExp)) {
+      setLoadStatus(fileId, 'auth');
+      // ถ้ารอนานแล้วยังไม่ได้สิทธิ์ → บอกวิธีแก้ (หน้าต่าง Google อาจเปิดเป็นแท็บใหม่หรือถูกบล็อก)
+      clearTimeout(M.authHint);
+      M.authHint = setTimeout(() => { if (!(M.tok && Date.now() < M.tokExp) && M.loadingId === fileId) toast('ยังไม่ได้สิทธิ์ Google — ดูว่ามีแท็บ/หน้าต่าง Google เปิดค้างไหม หรือ Chrome บล็อกป๊อปอัป แล้วแตะ ▶️ อีกครั้ง', 'info'); }, 15000);
+    }
     let tok = await getToken();
+    clearTimeout(M.authHint);
+    setLoadStatus(fileId, 0);
     const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?alt=media&supportsAllDrives=true';
     let r = await fetch(url, { headers: { Authorization: 'Bearer ' + tok } });
     if (r.status === 401) { tok = await getToken(true); r = await fetch(url, { headers: { Authorization: 'Bearer ' + tok } }); }
     if (!r.ok) throw new Error('ดึงไฟล์จาก Drive ไม่ได้ (HTTP ' + r.status + ')');
-    const u = URL.createObjectURL(await r.blob());
+    const u = URL.createObjectURL(await readWithProgress(r, fileId));
     M.blobs.set(fileId, u);
     // เก็บแคชไว้แค่เพลงปัจจุบัน + ถัดไป + ก่อนหน้า
     while (M.blobs.size > 3) {
