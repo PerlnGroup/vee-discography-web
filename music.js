@@ -414,6 +414,8 @@
     unlock();
     const f0 = tracks[start || 0] && pickFile(tracks[start || 0]);
     if (!(f0 && M.off.has(f0.id))) primeAuth();   // เพลงแรกอยู่ในเครื่องแล้ว → ยังไม่ต้องขอสิทธิ์
+    const rid = tracks[0] && tracks[0].recordId;
+    if (rid && tracks.every(t => t.recordId === rid)) { pushRecentAlbum(rid); if (albumQueue().indexOf(rid) >= 0) unqueueAlbum(rid); }
     M.queue = tracks;
     M.idx = -1;
     loadIdx(start || 0);
@@ -463,7 +465,63 @@
 
   function next(auto) {
     if (M.idx + 1 < M.queue.length) { if (!auto) { unlock(); primeAuth(); } loadIdx(M.idx + 1); }
-    else if (auto) { setPlayIcon(false); }
+    else { if (!auto) { unlock(); primeAuth(); } continueAlbum(auto); }
+  }
+
+  // ── จบอัลบั้มแล้วเล่นต่อ: คิวอัลบั้มก่อน → ไม่มีก็ตามโหมด (สุ่มอัลบั้ม / อัลบั้มถัดไปตาม Catalog / หยุด) ──
+  const AQ_KEY = 'vee_albumq', AFTER_KEY = 'vee_after', RECENT_AL = 'vee_recent_al';
+  const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch (e) { return d; } };
+  const lsPut = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+  function albumQueue() { try { return JSON.parse(lsGet(AQ_KEY, '[]')) || []; } catch (e) { return []; } }
+  function setAlbumQueue(q) { lsPut(AQ_KEY, JSON.stringify(q)); emit('aq'); }
+  function queueAlbum(id) {
+    const q = albumQueue().filter(x => x !== id); q.push(id); setAlbumQueue(q);
+    const a = albumInfo(id); toast('➕ ต่อคิว: ' + (a.album || id) + ' (ลำดับที่ ' + q.length + ')', 'success');
+  }
+  function unqueueAlbum(id) { setAlbumQueue(albumQueue().filter(x => x !== id)); }
+  function moveAlbum(id, d) { const q = albumQueue(); const i = q.indexOf(id), j = i + d; if (i < 0 || j < 0 || j >= q.length) return; [q[i], q[j]] = [q[j], q[i]]; setAlbumQueue(q); }
+  const afterMode = () => lsGet(AFTER_KEY, 'random');           // 'random' | 'catalog' | 'stop'
+  function setAfterMode(m) { lsPut(AFTER_KEY, m); emit('aq'); }
+  function albumInfo(id) { return (M.index && M.index.records && M.index.records[id]) || offMeta()[id] || {}; }
+  function playableAlbums() {
+    const off = offMeta();
+    const ids = new Set(Object.keys(off));
+    if (M.index && M.index.records && navigator.onLine !== false) Object.keys(M.index.records).forEach(id => { if ((M.index.records[id].tracks || 0) > 0) ids.add(id); });
+    const rk = id => { const a = albumInfo(id); return a.rank == null ? 1e9 : a.rank; };
+    return [...ids].sort((a, b) => rk(a) - rk(b));
+  }
+  function pushRecentAlbum(id) {
+    let r = []; try { r = JSON.parse(lsGet(RECENT_AL, '[]')) || []; } catch (e) {}
+    lsPut(RECENT_AL, JSON.stringify([id].concat(r.filter(x => x !== id)).slice(0, 15)));
+  }
+  function pickNextAlbum(curId) {
+    const all = playableAlbums().filter(id => navigator.onLine !== false || offMeta()[id]);
+    let q = albumQueue();
+    while (q.length) {
+      const id = q.shift(); setAlbumQueue(q);
+      if (all.indexOf(id) >= 0) return id;
+    }
+    const mode = afterMode();
+    if (mode === 'stop' || !all.length) return null;
+    if (mode === 'catalog') { const i = all.indexOf(curId); return all[(i + 1) % all.length]; }
+    let recent = []; try { recent = JSON.parse(lsGet(RECENT_AL, '[]')) || []; } catch (e) {}
+    let pool = all.filter(id => id !== curId && recent.indexOf(id) < 0);
+    if (!pool.length) pool = all.filter(id => id !== curId);
+    if (!pool.length) pool = all;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+  async function continueAlbum(auto) {
+    const t = cur();
+    if (M.queue.externalFill) { setPlayIcon(false); return; }      // โหมดสุ่มทั้งคลังเติมเพลงเอง
+    const id = pickNextAlbum(t && t.recordId);
+    if (!id) { if (auto) setPlayIcon(false); return; }
+    try {
+      const q = await tracksOf(id);
+      if (!q.length) { if (auto) setPlayIcon(false); return; }
+      const a = albumInfo(id);
+      toast('💿 ต่อด้วย: ' + (a.album || id) + (a.artist ? ' — ' + a.artist : ''), 'info');
+      playQueue(q.map(x => Object.assign({}, x)), 0);
+    } catch (e) { setPlayIcon(false); toast('เล่นอัลบั้มถัดไปไม่ได้: ' + ((e && e.message) || ''), 'error'); }
   }
   function prev() {
     if (audio && audio.currentTime > 4) { audio.currentTime = 0; return; }
@@ -566,6 +624,7 @@
             <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
               <button class="btn btn-primary btn-sm" onclick="Music.playList('album',0)">▶️ เล่นทั้งอัลบั้ม</button>
               <button class="btn btn-ghost btn-sm" onclick="Music.shuffleList('album')">🔀 สุ่มเพลง</button>
+              <button class="btn btn-ghost btn-sm" onclick="Music.queueAlbum('${esc(id)}')" title="เล่นต่อจากอัลบั้มที่กำลังเล่น">➕ ต่อคิว</button>
               <button class="btn btn-ghost btn-sm" onclick="closeModal('mus-modal');viewRecord('${esc(id)}')">💿 ดูแผ่น</button>
             </div></div></div>` +
         (q.length ? `<div class="mus-tracks tall">${rowsHtml(q, 'album')}</div>`
@@ -611,13 +670,27 @@
     mount();
     document.getElementById('mus-modal-title').textContent = '🎶 กำลังเล่น';
     const body = document.getElementById('mus-modal-body');
-    body.innerHTML = M.queue.length
-      ? `<div style="font-size:12px;color:var(--subtext);margin-bottom:8px">แตะเพลงเพื่อข้ามไปเล่น</div><div class="mus-tracks tall">${rowsHtml(M.queue, 'queue')}</div>`
-      : '<div style="padding:20px;text-align:center;color:var(--subtext)">ยังไม่มีเพลงในคิว</div>';
+    body.innerHTML = (M.queue.length
+      ? `<div style="font-size:12px;color:var(--subtext);margin-bottom:8px">แตะเพลงเพื่อข้ามไปเล่น</div><div class="mus-tracks" style="max-height:min(40vh,360px)">${rowsHtml(M.queue, 'queue')}</div>`
+      : '<div style="padding:20px;text-align:center;color:var(--subtext)">ยังไม่มีเพลงในคิว</div>') + `<div id="mus-aq">${aqHtml()}</div>`;
     openModal('mus-modal');
     markPlaying();
     const on = body.querySelector('.mus-tr.on'); if (on) on.scrollIntoView({ block: 'center' });
   }
+
+  function aqHtml() {
+    const q = albumQueue(), m = afterMode();
+    const seg = (v, l) => `<button class="mus-seg${m === v ? ' on' : ''}" onclick="Music.setAfterMode('${v}')">${l}</button>`;
+    return `<div class="mus-sec"><div class="mus-head"><b>💿 เมื่อจบอัลบั้ม</b></div>
+      <div class="mus-segs" style="display:inline-flex;margin-bottom:10px">${seg('random', '🔀 สุ่มอัลบั้ม')}${seg('catalog', '➡️ ถัดไปตาม Catalog')}${seg('stop', '⏹ หยุด')}</div>
+      <div class="mus-head"><b>คิวอัลบั้มถัดไป (${q.length})</b></div>
+      ${q.length ? q.map((id, i) => { const a = albumInfo(id); return `<div class="mus-tr" style="cursor:default">
+          <span class="mus-no">${i + 1}</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.album || id)}<span style="color:var(--subtext);font-size:11px"> · ${esc(a.artist || '')}</span></span>
+          <button class="mp-btn" style="font-size:14px" onclick="Music.moveAlbum('${esc(id)}',-1)" title="เลื่อนขึ้น">▲</button>
+          <button class="mp-btn" style="font-size:14px" onclick="Music.unqueueAlbum('${esc(id)}')" title="เอาออก">✕</button></div>`; }).join('')
+        : `<div style="font-size:12px;color:var(--subtext)">ยังไม่มี — กด ➕ ต่อคิว ในหน้าอัลบั้ม ถ้าไม่ได้เลือกไว้ ระบบจะ${m === 'stop' ? 'หยุดเมื่อจบอัลบั้ม' : m === 'catalog' ? 'เล่นอัลบั้มถัดไปตามลำดับ Catalog' : 'สุ่มอัลบั้มอื่นต่อให้'}</div>`}</div>`;
+  }
+  document.addEventListener('vee-music', e => { if (e.detail && e.detail.type === 'aq') { const el = document.getElementById('mus-aq'); if (el) el.innerHTML = aqHtml(); } });
 
   function openCurrent() { const t = cur(); if (t && typeof viewRecord === 'function') viewRecord(t.recordId); }
 
@@ -958,6 +1031,7 @@
 
   window.Music = { onLogin, loadPage, renderInDetail, playDetail, playAlbum, createFolder, scan, shuffle, setQuality, saveClientId, signOutGoogle, setRoot, setQ, setF, playArtist, openAlbum, openQueue, playList, shuffleList, renderTrackPanel,
     has, refreshBadges, next, prev, toggle, stop, openCurrent, _rec: null,
+    queueAlbum, unqueueAlbum, moveAlbum, setAfterMode, albumQueue, afterMode,
     // สำหรับโหมด Car
     api: { M: M, mount: mount, unlock: unlock, primeAuth: primeAuth, renewAuth: renewAuth, getToken: getToken, tokLeft: tokLeft, clearTok: clearTok,
       playQueue: playQueue, loadIdx: loadIdx, tracksOf: tracksOf, pickFile: pickFile, canListen: canListen, clientId: clientId,

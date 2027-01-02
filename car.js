@@ -169,7 +169,7 @@
     if (M().idx < 0) renderNP(true);
     const first = await resolveNext();
     if (!first) { toast('หาเพลงที่เล่นได้ไม่เจอ', 'error'); renderNP(); return; }
-    C.radioQueue = [first]; C.radioMode = true;
+    C.radioQueue = [first]; C.radioQueue.externalFill = true; C.radioMode = true;
     A().playQueue(C.radioQueue, 0);
     fill();
     C.tab = 'radio'; renderTabs(); renderBody();
@@ -250,13 +250,21 @@
         <button class="big" id="car-play" onclick="Music.toggle()">${au && !au.paused && au.src && !au.src.startsWith('data:') ? '⏸' : '▶'}</button>
         <button onclick="Music.next()" title="ถัดไป">⏭</button>
       </div>
-      <div class="car-sub">${C.radioMode ? '🔀 สุ่มทั้งคลัง' : '💿 ทั้งอัลบั้ม'} · เพลงที่ ${m.idx + 1}${C.radioMode ? '' : '/' + m.queue.length}</div>`;
+      <div class="car-sub">${C.radioMode ? '🔀 สุ่มทั้งคลัง' : '💿 ทั้งอัลบั้ม'} · เพลงที่ ${m.idx + 1}${C.radioMode ? '' : '/' + m.queue.length}</div>
+      ${C.radioMode ? '' : `<div class="car-sub">ต่อไป: ${nextAlbumLabel()}</div>`}`;
     document.getElementById('car-bar').addEventListener('click', e => {
       const a = A().audio(); if (!a || !a.duration) return;
       const r = e.currentTarget.getBoundingClientRect();
       a.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * a.duration;
     });
     updTime();
+  }
+
+  function nextAlbumLabel() {
+    const aq = Music.albumQueue();
+    if (aq.length) { const a = recs()[aq[0]] || {}; return '💿 ' + esc(a.album || aq[0]); }
+    const m = Music.afterMode();
+    return m === 'stop' ? '⏹ หยุดเมื่อจบอัลบั้ม' : m === 'catalog' ? '➡️ อัลบั้มถัดไปตาม Catalog' : '🔀 สุ่มอัลบั้มอื่น';
   }
 
   function updTime() {
@@ -275,10 +283,12 @@
       : queued ? `<button class="car-act" onclick="event.stopPropagation()">⏳</button>`
       : online() ? `<button class="car-act" onclick="event.stopPropagation();Car.download('${esc(a.id)}')" title="โหลดเก็บในเครื่อง">⬇️</button>` : '';
     const t = M().queue[M().idx];
+    const inQ = Music.albumQueue().indexOf(a.id) >= 0;
+    const qb = extra ? '' : `<button class="car-act${inQ ? ' ok' : ''}" onclick="event.stopPropagation();Car.queue('${esc(a.id)}')" title="ต่อคิวเล่นหลังอัลบั้มนี้">${inQ ? '✓➕' : '➕'}</button>`;
     return `<div class="car-row${t && t.recordId === a.id ? ' on' : ''}" onclick="Car.play('${esc(a.id)}')">
       <div class="th">${a.image ? `<img loading="lazy" src="${esc(a.image)}" alt="">` : '💿'}</div>
       <div class="tx"><div class="t1">${esc(a.album || a.id)}</div><div class="t2">${esc([a.artist, a.year, (a.tracks || 0) + ' เพลง'].filter(Boolean).join(' · '))}</div></div>
-      ${extra || act}</div>`;
+      ${qb}${extra || act}</div>`;
   }
 
   function renderBody() {
@@ -322,6 +332,7 @@
     if (!online()) list = list.filter(a => isSaved(a.id));
     if (q) list = list.filter(a => (String(a.album || '') + ' ' + String(a.artist || '')).toLowerCase().indexOf(q) >= 0);
     let h = `<div class="car-tools"><input class="car-search" id="car-q" placeholder="🔎 ค้นหาอัลบั้ม / ศิลปิน" value="${esc(C.q)}" oninput="Car.search(this.value)"></div>`;
+    if (!q) h += afterHtml();
     if (!q) {
       let rec = []; try { rec = JSON.parse(ls(RECENT_KEY, '[]')) || []; } catch (e) {}
       const r = recs(); rec = rec.filter(id => r[id] && (online() || isSaved(id))).slice(0, 4);
@@ -330,6 +341,20 @@
     h += list.slice(0, C.limit).map(a => row(a)).join('');
     if (list.length > C.limit) h += `<button class="car-btn" style="width:100%" onclick="Car.more()">แสดงเพิ่ม (${list.length - C.limit})</button>`;
     if (!list.length) h += `<div class="car-note">${online() ? 'ไม่พบอัลบั้ม' : '📴 ออฟไลน์ — ยังไม่มีอัลบั้มที่โหลดเก็บไว้'}</div>`;
+    return h;
+  }
+
+  function afterHtml() {
+    const m = Music.afterMode(), aq = Music.albumQueue(), r = recs();
+    const b = (v, l) => `<button class="car-btn${m === v ? ' pri' : ''}" onclick="Music.setAfterMode('${v}')">${l}</button>`;
+    let h = `<div class="car-h">เมื่อจบอัลบั้ม</div><div class="car-tools">${b('random', '🔀 สุ่มอัลบั้ม')}${b('catalog', '➡️ ตาม Catalog')}${b('stop', '⏹ หยุด')}</div>`;
+    if (aq.length) {
+      h += `<div class="car-h">คิวอัลบั้มถัดไป (${aq.length})</div>` + aq.map((id, i) => { const a = r[id] || {}; return `<div class="car-row">
+        <span class="no">${i + 1}</span><div class="th">${a.image ? `<img loading="lazy" src="${esc(a.image)}" alt="">` : '💿'}</div>
+        <div class="tx"><div class="t1">${esc(a.album || id)}</div><div class="t2">${esc(a.artist || '')}</div></div>
+        ${i ? `<button class="car-act" onclick="Music.moveAlbum('${esc(id)}',-1)" title="เลื่อนขึ้น">▲</button>` : ''}
+        <button class="car-act" onclick="Music.unqueueAlbum('${esc(id)}')" title="เอาออกจากคิว">✕</button></div>`; }).join('');
+    } else h += `<div class="car-note">กด ➕ ที่อัลบั้มเพื่อต่อคิวฟังหลังอัลบั้มที่กำลังเล่น</div>`;
     return h;
   }
 
@@ -416,6 +441,7 @@
     if (ty === 'track') { renderNP(); return; }
     if (ty === 'started') { renderNP(); if (C.radioMode) fill(); else if (C.tab !== 'saved') renderBody(); return; }
     if (ty === 'offline') { renderBody(); setNav(); }
+    if (ty === 'aq') { renderNP(); if (C.tab === 'albums') renderBody(); }
   });
   window.addEventListener('online', () => { if (C.open) { renderNP(); renderBody(); } });
   window.addEventListener('offline', () => { if (C.open) { renderNP(); renderBody(); } });
@@ -425,6 +451,7 @@
     open: open, close: () => close(false),
     tab: t => { C.tab = t; C.limit = 60; renderTabs(); renderBody(); document.getElementById('car-body').scrollTop = 0; },
     radio: startRadio, play: playAlbum, download: download, remove: remove,
+    queue: id => { if (Music.albumQueue().indexOf(id) >= 0) Music.unqueueAlbum(id); else Music.queueAlbum(id); },
     jump: k => { A().unlock(); A().primeAuth(); A().loadIdx(k); },
     offOnly: v => { lsSet(OFFONLY_KEY, v ? '1' : '0'); if (C.tab === 'radio') renderBody(); },
     search: v => { C.q = v; C.limit = 60; clearTimeout(C.st); C.st = setTimeout(() => { C.focusQ = true; renderBody(); }, 250); },
